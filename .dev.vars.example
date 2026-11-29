@@ -3,6 +3,9 @@ BETTER_AUTH_SECRET=REPLACE_WITH_A_RANDOM_SECRET_OF_AT_LEAST_32_CHARACTERS
 BETTER_AUTH_URL=http://localhost:5173
 GOOGLE_CLIENT_ID=YOUR_GOOGLE_OAUTH_CLIENT_ID
 GOOGLE_CLIENT_SECRET=YOUR_GOOGLE_OAUTH_CLIENT_SECRET
+# Email sign-in. In development the six-digit code is printed to the worker log. Deployed, it is sent
+# from this address, on a domain onboarded to Cloudflare Email Sending.
+EMAIL_FROM=
 
 # File actions only. Pasted materials do not need R2 configuration.
 R2_ACCOUNT_ID=YOUR_CLOUDFLARE_ACCOUNT_ID

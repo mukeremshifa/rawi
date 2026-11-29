@@ -25,6 +25,14 @@ type FileBindings = {
   HYPERDRIVE?: Hyperdrive;
   /** Background jobs. Without it, work starts after the response and the cron sweeps up the rest. */
   JOBS?: Queue<JobMessage>;
+  /** Sends sign-in codes from EMAIL_FROM, an address on a domain onboarded to Cloudflare Email Sending. */
+  EMAIL?: SendEmail;
+  EMAIL_FROM?: string;
+  /** Request limits. Each one is skipped when its binding is absent. */
+  AUTH_LIMIT?: RateLimit;
+  CODE_LIMIT?: RateLimit;
+  API_LIMIT?: RateLimit;
+  AI_LIMIT?: RateLimit;
 };
 export type BackendBindings = Omit<Env, (typeof requiredBindings)[number] | keyof FileBindings> &
   Partial<Record<(typeof requiredBindings)[number], string>> &

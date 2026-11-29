@@ -170,7 +170,11 @@ function ProfileSection({ onSaved }: { onSaved: (user: Me['user']) => void }) {
         <Field layout="row" label="Display name" required>
           <Input maxLength={80} value={name} onChange={e => setName(e.target.value)} autoComplete="name" />
         </Field>
-        <Field layout="row" label="Email" description="You sign in with Google, which manages this address.">
+        <Field
+          layout="row"
+          label="Email"
+          description="You sign in with this address, through Google or an emailed code."
+        >
           <Input value={user.email} readOnly disabled />
         </Field>
       </Group>
