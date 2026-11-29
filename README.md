@@ -1,7 +1,9 @@
 # Rawi
 
-One account-based learning app. Google sign-in opens a personal workspace backed
-by Neon and private R2 files. New accounts start empty. A connection is required.
+One account-based learning app. Visitors see a landing page, the terms and the
+privacy notice. Signing in with Google or with a code sent by email opens a
+personal workspace backed by Neon and private R2 files. New accounts start
+empty. A connection is required.
 
 Requires Node.js 22.12+ and npm.
 
@@ -19,9 +21,11 @@ an unavailable screen. Startup and sign-in never seed a workspace.
 
 React and Vite, Cloudflare Workers Static Assets and Hono, Neon PostgreSQL
 through `pg` (with a Hyperdrive binding in production), Drizzle, Cloudflare
-Queues for background jobs, Better Auth with Google sign-in, private R2 files,
-and Workers logs.
-Keep credentials server-side. Infrastructure and deployment are separate work.
+Queues for background jobs, Better Auth with Google and emailed-code sign-in,
+private R2 files, Workers rate limiting and Workers logs.
+Keep credentials server-side.
+In development an email sign-in code is printed to the worker log as
+`dev-sign-in-code`, and nothing is sent.
 The public development origin is `http://localhost:5173`, with Google callback
 `http://localhost:5173/api/auth/callback/google`. Existing bindings are described
 in `.dev.vars.example`. Text-only work does not require original-file storage.
@@ -41,6 +45,32 @@ Schema changes use `npm run db:generate` and `npm run db:migrate` against the
 designated development database. Startup never migrates. The schema was reset
 for the restructure, and `drizzle/0000_baseline.sql` is the baseline that
 later migrations follow. Applied migrations remain unchanged.
+
+## Deploying
+
+`wrangler.jsonc` defines `staging` and `production`. Each has its own R2 bucket,
+queue, rate limits and email binding, and runs with Smart Placement. Before the
+first deploy of an environment:
+
+- Create its Neon database, run `npm run db:migrate` against it, and create a
+  Hyperdrive config for it. Add the Hyperdrive binding to that environment.
+- Create its R2 bucket (with a CORS rule for the app's origin) and its queue.
+- Onboard the sending domain to Cloudflare Email Sending and set `EMAIL_FROM`
+  as a var on that environment.
+- Create a Google OAuth client with the callback `<origin>/api/auth/callback/google`.
+- Set the secrets with `npx wrangler secret put NAME --env <name>`:
+  `DATABASE_URL`, `BETTER_AUTH_SECRET` (new, never the development one),
+  `BETTER_AUTH_URL`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, the `R2_*` values,
+  `DATALAB_API_KEY` and `OPENROUTER_API_KEY` (a key with a credit limit).
+- Fill in the contact address in `src/client/features/public/Legal.tsx`, have
+  the terms and privacy notice reviewed, and set `reviewed` to true.
+
+Then `npm run build` and `npx wrangler deploy --env <name>`.
+
+Requests are limited per minute and per Cloudflare location: sign-in by
+address, codes by email, the API and paid work (AI, conversion, embedding) by
+account. The limits are in `wrangler.jsonc`, and the paid routes in
+`src/server/limits.ts`.
 
 ## Layout
 
@@ -345,5 +375,5 @@ same cases and read side by side.
   still needs an uploaded document with figures to check.
 - Student questions can now be embedded, so the English rewrite of an Arabic
   question may no longer be needed. Check Arabic search by meaning before
-  retiring it. Request rate limiting waits for deployment work. Also voice, chart specs, shared
+  retiring it. Also voice, chart specs, shared
   question pools, organisation policy, illustrations and a topic map.

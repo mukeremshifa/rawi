@@ -18,5 +18,49 @@
     "producers": [{ "binding": "JOBS", "queue": "rawi-jobs" }],
     "consumers": [{ "queue": "rawi-jobs", "max_batch_size": 1, "max_retries": 5 }],
   },
+  // Per Cloudflare location. Auth is per address, codes per email, API and paid work per account.
+  "ratelimits": [
+    { "name": "AUTH_LIMIT", "namespace_id": "1001", "simple": { "limit": 20, "period": 60 } },
+    { "name": "CODE_LIMIT", "namespace_id": "1002", "simple": { "limit": 3, "period": 60 } },
+    { "name": "API_LIMIT", "namespace_id": "1003", "simple": { "limit": 300, "period": 60 } },
+    { "name": "AI_LIMIT", "namespace_id": "1004", "simple": { "limit": 30, "period": 60 } },
+  ],
   "dev": { "ip": "127.0.0.1", "port": 8788 },
+  // Runs the Worker near the database instead of near each visitor. It has no effect in development.
+  "placement": { "mode": "smart" },
+  // Deployed environments. Bindings are not inherited, so each one lists its own. Secrets are set per
+  // environment with `wrangler secret put NAME --env <name>`, and README.md lists them. Add the
+  // Hyperdrive binding once its config exists:
+  // "hyperdrive": [{ "binding": "HYPERDRIVE", "id": "<id from wrangler hyperdrive create>" }]
+  // Email sign-in needs `send_email` plus an EMAIL_FROM var on a domain onboarded to Email Sending.
+  "env": {
+    "staging": {
+      "r2_buckets": [{ "binding": "MATERIALS_BUCKET", "bucket_name": "rawi-materials-staging" }],
+      "queues": {
+        "producers": [{ "binding": "JOBS", "queue": "rawi-jobs-staging" }],
+        "consumers": [{ "queue": "rawi-jobs-staging", "max_batch_size": 1, "max_retries": 5 }],
+      },
+      "ratelimits": [
+        { "name": "AUTH_LIMIT", "namespace_id": "2001", "simple": { "limit": 20, "period": 60 } },
+        { "name": "CODE_LIMIT", "namespace_id": "2002", "simple": { "limit": 3, "period": 60 } },
+        { "name": "API_LIMIT", "namespace_id": "2003", "simple": { "limit": 300, "period": 60 } },
+        { "name": "AI_LIMIT", "namespace_id": "2004", "simple": { "limit": 30, "period": 60 } },
+      ],
+      "send_email": [{ "name": "EMAIL" }],
+    },
+    "production": {
+      "r2_buckets": [{ "binding": "MATERIALS_BUCKET", "bucket_name": "rawi-materials-production" }],
+      "queues": {
+        "producers": [{ "binding": "JOBS", "queue": "rawi-jobs-production" }],
+        "consumers": [{ "queue": "rawi-jobs-production", "max_batch_size": 1, "max_retries": 5 }],
+      },
+      "ratelimits": [
+        { "name": "AUTH_LIMIT", "namespace_id": "3001", "simple": { "limit": 20, "period": 60 } },
+        { "name": "CODE_LIMIT", "namespace_id": "3002", "simple": { "limit": 3, "period": 60 } },
+        { "name": "API_LIMIT", "namespace_id": "3003", "simple": { "limit": 300, "period": 60 } },
+        { "name": "AI_LIMIT", "namespace_id": "3004", "simple": { "limit": 30, "period": 60 } },
+      ],
+      "send_email": [{ "name": "EMAIL" }],
+    },
+  },
 }

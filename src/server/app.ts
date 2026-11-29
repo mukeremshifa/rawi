@@ -7,6 +7,8 @@ import { configurationProblems } from './config';
 import { createAuth } from './auth';
 import { databaseUrl, socketDb } from './db/client';
 import { ApiError, notFound } from './errors';
+import { clientAddress, isCostly, limit } from './limits';
+import { emailSignIn } from './services/email';
 import * as service from './services/workspace';
 import { workspaces } from './db/schema';
 import type { BackendContext } from './http';
@@ -50,7 +52,7 @@ api.use(
 );
 api.get('/status', c => {
   const missing = configurationProblems(c.env);
-  return c.json({ configured: missing.length === 0, missing });
+  return c.json({ configured: missing.length === 0, missing, emailSignIn: emailSignIn(c.env) });
 });
 
 const configured = new Hono<BackendContext>();
@@ -79,6 +81,20 @@ configured.use('*', async (c, next) => {
   }
 });
 configured.on(['GET', 'POST'], '/auth/*', async c => {
+  if (c.req.method === 'POST') {
+    await limit(c.env.AUTH_LIMIT, clientAddress(c.req.raw.headers));
+    if (c.req.path.endsWith('/email-otp/send-verification-otp')) {
+      if (!emailSignIn(c.env))
+        throw new ApiError(503, 'email_unavailable', 'Email sign-in is not available. Continue with Google instead.');
+      // A second limit per address, so nobody can flood one inbox from many places.
+      const body = (await c.req.raw
+        .clone()
+        .json()
+        .catch(() => null)) as { email?: unknown } | null;
+      const email = typeof body?.email === 'string' ? body.email.trim().toLowerCase() : '';
+      if (email) await limit(c.env.CODE_LIMIT, email);
+    }
+  }
   const response = await c.get('auth').handler(c.req.raw);
   // Preserve the auth client contract, cookies and redirects. Sanitize internal failures.
   if (response.status >= 500)
@@ -126,6 +142,8 @@ app.use('*', async (c, next) => {
   for (const cookie of headers.getSetCookie()) c.header('Set-Cookie', cookie, { append: true });
   if (!session) throw new ApiError(401, 'unauthenticated', 'Sign in to open your workspace.');
   c.set('user', session.user);
+  await limit(c.env.API_LIMIT, session.user.id);
+  if (isCostly(c.req.method, c.req.path)) await limit(c.env.AI_LIMIT, session.user.id);
   // This mismatch guard never substitutes for session authentication.
   const expectedUser = c.req.header('x-rawi-user');
   if (expectedUser && expectedUser !== session.user.id)

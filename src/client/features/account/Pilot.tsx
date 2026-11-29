@@ -23,7 +23,7 @@ export function DataNote() {
       </p>
       <h3 className="font-semibold">What Rawi keeps</h3>
       <ul className="list-disc pl-5">
-        <li>Your Google name, email address and picture, used to sign you in.</li>
+        <li>Your name and email address, used to sign you in, and your Google picture if you sign in with Google.</li>
         <li>The materials you upload, and what Rawi reads from them: sections, summaries, terms and questions.</li>
         <li>
           Your answers and how they were marked, your tutor conversations and notes, your plan, your goals, and every

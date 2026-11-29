@@ -1,20 +1,32 @@
-import type { ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
+import { Link } from 'react-router-dom';
 import { AlertTriangleIcon } from 'lucide-react';
 
 import { Logo } from '@/components/Logo';
 import { Button } from '@/components/ui/button';
+import { Field } from '@/components/ui/field';
+import { Input } from '@/components/ui/input';
 import { Skeleton } from '@/components/ui/skeleton';
+import { authClient } from '@/lib/api';
 
 /** A centred column for the screens before the workspace opens. */
 function Frame({ children }: { children: ReactNode }) {
   return (
     <main className="flex min-h-0 flex-1 flex-col overflow-y-auto">
       <div className="mx-auto flex w-full max-w-sm flex-1 flex-col justify-center gap-section px-4 py-12">
-        <Logo />
+        <Link to="/" className="self-start" aria-label="Rawi home">
+          <Logo />
+        </Link>
         {children}
       </div>
-      <p className="text-muted-foreground px-4 pb-6 text-center text-sm">
-        Your courses, practice and plans, in one private workspace.
+      <p className="text-muted-foreground flex flex-wrap justify-center gap-x-4 px-4 pb-6 text-center text-sm">
+        <span>Your courses, practice and plans, in one private workspace.</span>
+        <Link to="/terms" className="hover:text-foreground">
+          Terms
+        </Link>
+        <Link to="/privacy" className="hover:text-foreground">
+          Privacy
+        </Link>
       </p>
     </main>
   );
@@ -41,26 +53,179 @@ const GoogleMark = () => (
   </svg>
 );
 
-export function SignInScreen({ busy, error, onSignIn }: { busy: boolean; error: string; onSignIn: () => void }) {
+const Alert = ({ children }: { children: ReactNode }) => (
+  <p role="alert" className="text-danger-text flex items-start gap-1.5 text-sm">
+    <AlertTriangleIcon className="mt-0.5 size-3.5 shrink-0" aria-hidden />
+    {children}
+  </p>
+);
+
+/** What a failed code request or check means, in the student's terms. */
+function codeError(status: number | undefined, code: string | undefined, sending: boolean) {
+  if (status === 429) return 'Too many attempts. Wait a minute and try again.';
+  if (sending)
+    return status === 503
+      ? 'Email sign-in is not available right now. Continue with Google instead.'
+      : 'The code could not be sent. Check the address and try again.';
+  if (code === 'TOO_MANY_ATTEMPTS') return 'Too many wrong codes. Ask for a new one.';
+  return 'That code is wrong or has expired. Check it, or ask for a new one.';
+}
+
+/** Whether this deployment can send sign-in codes. Read once per page load. */
+let emailAvailable: Promise<boolean> | undefined;
+function useEmailSignIn() {
+  const [available, setAvailable] = useState(false);
+  useEffect(() => {
+    emailAvailable ??= fetch('/api/status')
+      .then(r => r.json() as Promise<{ emailSignIn?: boolean }>)
+      .then(s => !!s.emailSignIn)
+      .catch(() => false);
+    void emailAvailable.then(setAvailable);
+  }, []);
+  return available;
+}
+
+export function SignInScreen({
+  busy,
+  error,
+  onSignIn,
+  onSignedIn,
+}: {
+  busy: boolean;
+  error: string;
+  onSignIn: () => void;
+  onSignedIn: () => void;
+}) {
+  const emailSignIn = useEmailSignIn();
+  const [email, setEmail] = useState('');
+  const [code, setCode] = useState('');
+  const [step, setStep] = useState<'email' | 'code'>('email');
+  const [sending, setSending] = useState(false);
+  const [problem, setProblem] = useState('');
+  const [sent, setSent] = useState('');
+  const send = async () => {
+    setSending(true);
+    setProblem('');
+    const { error } = await authClient.emailOtp.sendVerificationOtp({ email: email.trim(), type: 'sign-in' });
+    setSending(false);
+    if (error) return setProblem(codeError(error.status, error.code, true));
+    setCode('');
+    setStep('code');
+    setSent(`We sent a code to ${email.trim()}. It works for 10 minutes.`);
+  };
+  const check = async () => {
+    setSending(true);
+    setProblem('');
+    const { error } = await authClient.signIn.emailOtp({ email: email.trim(), otp: code.trim() });
+    if (error) {
+      setSending(false);
+      return setProblem(codeError(error.status, error.code, false));
+    }
+    onSignedIn();
+  };
   return (
     <Frame>
       <div className="flex flex-col gap-2">
-        <h1 className="font-serif text-2xl leading-tight font-medium tracking-tight">Pick up where you left off</h1>
+        <h1 className="font-serif text-2xl leading-tight font-medium tracking-tight">
+          {step === 'code' ? 'Check your email' : 'Sign in to Rawi'}
+        </h1>
         <p className="text-muted-foreground text-md">
-          Sign in to open your workspace. New accounts start empty, ready for your first course.
+          {step === 'code'
+            ? sent
+            : 'Use your Google account or your email. A new account starts empty, ready for your first course.'}
         </p>
       </div>
-      <div className="flex flex-col gap-snug">
-        <Button size="lg" variant="secondary" loading={busy} onClick={onSignIn} className="w-full">
-          {!busy && <GoogleMark />}Continue with Google
-        </Button>
-        {error && (
-          <p role="alert" className="text-danger-text flex items-start gap-1.5 text-sm">
-            <AlertTriangleIcon className="mt-0.5 size-3.5 shrink-0" aria-hidden />
-            {error}
-          </p>
-        )}
-      </div>
+      {step === 'email' ? (
+        <div className="flex flex-col gap-snug">
+          <Button size="lg" variant="secondary" loading={busy} onClick={onSignIn} className="w-full">
+            {!busy && <GoogleMark />}Continue with Google
+          </Button>
+          {error && <Alert>{error}</Alert>}
+          {emailSignIn && (
+            <>
+              <div className="text-muted-foreground flex items-center gap-3 text-sm" aria-hidden>
+                <span className="bg-border h-px flex-1" />
+                or
+                <span className="bg-border h-px flex-1" />
+              </div>
+              <form
+                className="flex flex-col gap-snug"
+                onSubmit={e => {
+                  e.preventDefault();
+                  void send();
+                }}
+              >
+                <Field label="Email">
+                  <Input
+                    type="email"
+                    required
+                    autoComplete="email"
+                    inputMode="email"
+                    value={email}
+                    onChange={e => setEmail(e.target.value)}
+                  />
+                </Field>
+                <Button size="lg" type="submit" loading={sending} disabled={!email.includes('@')} className="w-full">
+                  Email me a sign-in code
+                </Button>
+              </form>
+            </>
+          )}
+          {problem && <Alert>{problem}</Alert>}
+        </div>
+      ) : (
+        <form
+          className="flex flex-col gap-snug"
+          onSubmit={e => {
+            e.preventDefault();
+            void check();
+          }}
+        >
+          <Field label="Sign-in code">
+            <Input
+              autoFocus
+              required
+              inputMode="numeric"
+              autoComplete="one-time-code"
+              pattern="[0-9]{6}"
+              maxLength={6}
+              value={code}
+              onChange={e => setCode(e.target.value.replace(/\D/g, ''))}
+              className="font-mono tracking-[0.3em]"
+            />
+          </Field>
+          <Button size="lg" type="submit" loading={sending} disabled={code.length !== 6} className="w-full">
+            Sign in
+          </Button>
+          {problem && <Alert>{problem}</Alert>}
+          <div className="flex flex-wrap gap-x-4 gap-y-1">
+            <Button variant="link" type="button" disabled={sending} onClick={() => void send()}>
+              Send a new code
+            </Button>
+            <Button
+              variant="link"
+              type="button"
+              onClick={() => {
+                setStep('email');
+                setProblem('');
+              }}
+            >
+              Use a different email
+            </Button>
+          </div>
+        </form>
+      )}
+      <p className="text-muted-foreground text-sm">
+        By continuing you agree to the{' '}
+        <Link to="/terms" className="text-primary-text underline-offset-4 hover:underline">
+          Terms
+        </Link>{' '}
+        and the{' '}
+        <Link to="/privacy" className="text-primary-text underline-offset-4 hover:underline">
+          Privacy notice
+        </Link>
+        .
+      </p>
     </Frame>
   );
 }

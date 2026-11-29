@@ -19,6 +19,10 @@ import { queryClient } from '@/lib/query';
 // Consent and first-run setup are seen once, so they load only for an account that needs them.
 const Onboarding = lazy(() => import('@/features/account/AccountSettings').then(m => ({ default: m.Onboarding })));
 const Consent = lazy(() => import('@/features/account/Pilot').then(m => ({ default: m.Consent })));
+// The public pages load only for visitors who open them.
+const Landing = lazy(() => import('@/features/public/Landing').then(m => ({ default: m.Landing })));
+const Terms = lazy(() => import('@/features/public/Legal').then(m => ({ default: m.Terms })));
+const Privacy = lazy(() => import('@/features/public/Legal').then(m => ({ default: m.Privacy })));
 const Home = lazy(() => import('@/features/home/Home').then(m => ({ default: m.Home })));
 const CourseLibrary = lazy(() => import('@/features/courses/Courses').then(m => ({ default: m.CourseLibrary })));
 const CourseOverview = lazy(() =>
@@ -224,7 +228,16 @@ export function App() {
   };
   if (location.pathname === '/online' || location.pathname.startsWith('/online/'))
     return <Navigate replace to={`${location.pathname.slice(7) || '/'}${location.search}${location.hash}`} />;
-  if (state === 'unauthenticated' && location.pathname !== '/sign-in')
+  // The terms and the privacy notice open for anyone, signed in or not.
+  const Legal = location.pathname === '/terms' ? Terms : location.pathname === '/privacy' ? Privacy : null;
+  if (Legal)
+    return (
+      <Suspense fallback={null}>
+        <Legal signedIn={!!me} />
+      </Suspense>
+    );
+  // A visitor who is not signed in sees the landing page at the root, and sign-in everywhere else.
+  if (state === 'unauthenticated' && location.pathname !== '/sign-in' && location.pathname !== '/')
     return <Navigate replace to={`/sign-in?returnTo=${encodeURIComponent(destination)}`} />;
   const settings = (
     <Settings
@@ -249,8 +262,12 @@ export function App() {
   if (!me)
     return state === 'unavailable' ? (
       <UnavailableScreen busy={busy} error={error} onRetry={() => void refresh()} />
+    ) : location.pathname === '/' ? (
+      <Suspense fallback={null}>
+        <Landing />
+      </Suspense>
     ) : (
-      <SignInScreen busy={busy} error={signInError} onSignIn={() => void signIn()} />
+      <SignInScreen busy={busy} error={signInError} onSignIn={() => void signIn()} onSignedIn={() => void refresh()} />
     );
   return (
     <AccountContext.Provider value={me}>
