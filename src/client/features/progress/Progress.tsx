@@ -1,16 +1,20 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { SearchIcon } from 'lucide-react';
+import { ArrowRightIcon, SearchIcon } from 'lucide-react';
 
 import { MODE_LABEL, Stat, formatDate } from '@/components/domain';
 import { Page, PageHeader, Section, Toolbar } from '@/components/layout';
-import { Meter } from '@/components/Meter';
 import { ErrorState, PageLoading } from '@/components/states';
+import { Avatar } from '@/components/ui/avatar';
 import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Select } from '@/components/ui/select';
 import { Table, TableBody, TableCell, TableEmpty, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { ShortList, TopicReadiness, courseName, type ProgressData } from '@/features/progress/parts';
+import { courseProgress, topicPath } from '@/features/study/plan';
+import { CountMeter, HabitWeek } from '@/features/study/parts';
+import { useAccount } from '@/lib/account';
 import { useApi } from '@/lib/data';
 
 const KIND_OPTIONS = [
@@ -34,8 +38,12 @@ type HistoryRow = {
   note?: string;
 };
 
-/** Progress: filters, an overview, topic readiness, mistakes and history. */
+/**
+ * My learning: who is learning and how steadily, the courses in progress with the way back in,
+ * then topic readiness, mistakes and history under filters.
+ */
 export function Progress() {
+  const me = useAccount();
   const [params, setParams] = useSearchParams();
   const course = params.get('course') ?? '',
     kind = params.get('kind') ?? '',
@@ -109,8 +117,8 @@ export function Progress() {
   }, [history.length > shown]);
   const header = (
     <PageHeader
-      title="Progress"
-      description="Mastery and evidence by topic, recurring mistakes and everything you have finished."
+      title="My learning"
+      description="Your streak, the courses in progress, mastery and evidence by topic, and everything you have finished."
     />
   );
   if (data.isPending)
@@ -134,10 +142,64 @@ export function Progress() {
     e => topics.some(t => t.id === e.topicId) && (e.level === 'independent-once' || e.level === 'retained'),
   ).length;
   const secure = r.mastery.filter(m => topics.some(t => t.id === m.topicId) && m.level === 'secure').length;
+  const learned = r.mastery.filter(
+    m => topics.some(t => t.id === m.topicId) && (m.level === 'learning' || m.level === 'secure'),
+  ).length;
   const topicName = topic ? r.topics.find(t => t.id === topic)?.title : null;
+  const learning = r.courses
+    .filter(c => !c.archived && (!course || c.id === course))
+    .map(c => ({ course: c, progress: courseProgress(r.topics, r.mastery, c.id) }))
+    .filter(c => c.progress.total > 0);
   return (
     <Page>
-      {header}
+      <h1 className="sr-only">My learning</h1>
+      <div className="grid gap-gutter md:grid-cols-[minmax(0,1fr)_19rem]">
+        <div className="bg-card flex flex-col gap-gutter rounded-lg border p-gutter shadow-raised">
+          <div className="flex items-center gap-snug">
+            <Avatar name={me.user.name || me.user.email} src={me.user.image} size="lg" className="size-12 text-base" />
+            <div className="flex min-w-0 flex-col gap-0.5">
+              <span className="truncate font-serif text-2xl leading-tight font-medium">
+                {me.user.name || 'Your learning'}
+              </span>
+              <span className="text-muted-foreground text-sm">
+                {r.activeDays
+                  ? `Studied on ${r.activeDays} ${r.activeDays === 1 ? 'day' : 'days'}, ${r.answered} ${r.answered === 1 ? 'question' : 'questions'} answered`
+                  : 'Answer your first question to start your record.'}
+              </span>
+            </div>
+          </div>
+          <div className="grid grid-cols-2 gap-gutter sm:grid-cols-4">
+            <Stat value={`${learned}/${topics.length}`} label="Topics learned" />
+            <Stat value={`${secure}/${topics.length}`} label="Topics secure" />
+            <Stat value={`${solid}/${topics.length}`} label="Topics answered unaided" />
+            <Stat value={history.length} label="Finished activities" />
+          </div>
+        </div>
+        <div className="bg-card rounded-lg border p-gutter shadow-raised">
+          <HabitWeek streak={r.streak} studiedToday={r.studiedToday} week={r.week} />
+        </div>
+      </div>
+      {learning.length > 0 && (
+        <Section title="Learning now">
+          <ul className="grid gap-base md:grid-cols-2">
+            {learning.map(({ course: c, progress: p }) => (
+              <li key={c.id} className="bg-card flex flex-col gap-snug rounded-lg border p-4 shadow-raised">
+                <Link to={`/course/${c.id}`} className="truncate text-base font-semibold hover:underline">
+                  {c.name}
+                </Link>
+                <CountMeter label="Learned topics" value={p.learned} total={p.total} />
+                <CountMeter label="Secure topics" value={p.secure} total={p.total} />
+                <Button asChild variant="secondary" className="self-start">
+                  <Link to={p.currentId ? topicPath(c.id, p.currentId) : `/course/${c.id}`}>
+                    {p.currentId ? 'Continue' : 'Open the study plan'}
+                    <ArrowRightIcon />
+                  </Link>
+                </Button>
+              </li>
+            ))}
+          </ul>
+        </Section>
+      )}
       <Toolbar>
         <Select
           aria-label="Course"
@@ -183,15 +245,6 @@ export function Progress() {
           </Badge>
         )}
       </Toolbar>
-      <div className="grid grid-cols-2 gap-gutter sm:grid-cols-4">
-        <Stat value={r.streak} label="Day streak" />
-        <Stat value={history.length} label="Finished activities" />
-        <Stat value={`${secure}/${topics.length}`} label="Topics secure" />
-        <div className="flex flex-col gap-1.5">
-          <Stat value={`${solid}/${topics.length}`} label="Topics answered unaided" />
-          {topics.length > 0 && <Meter value={solid / topics.length} label="Topics answered unaided" />}
-        </div>
-      </div>
       <Section title="Topic readiness">
         <TopicReadiness row={r} courseId={course || undefined} showCourse={!course} />
       </Section>

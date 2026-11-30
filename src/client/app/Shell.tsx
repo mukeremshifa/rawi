@@ -23,6 +23,7 @@ const SECTION: Record<string, string> = {
   practice: 'Practice',
   exams: 'Exams',
   tutor: 'Tutor',
+  map: 'Knowledge map',
 };
 
 /** Breadcrumbs the shell can work out from the path alone. */
@@ -41,8 +42,8 @@ function routeCrumbs(pathname: string, course: Course | undefined): Crumb[] {
     '/courses': 'Courses',
     '/planner': 'Planner',
     '/agent': 'Rawi agent',
-    '/progress': 'Progress',
-    '/history': 'Progress',
+    '/progress': 'My learning',
+    '/history': 'My learning',
     '/search': 'Search',
     '/notifications': 'Reminders',
   };

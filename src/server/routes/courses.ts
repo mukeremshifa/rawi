@@ -6,6 +6,7 @@ import * as outline from '../services/outline/outline';
 import * as jobs from '../services/outline/jobs';
 import { outlineCorrection, outlineUndo, scopeInput, scopePatch } from '../../shared/contracts/outline';
 import * as scopes from '../services/scopes';
+import { topicStudy } from '../services/study';
 import { jsonInput, type BackendContext } from '../http';
 import { ingestPending } from '../services/knowledge/ingest';
 import { later } from '../services/jobs';
@@ -43,6 +44,16 @@ coursesRoutes.get('/courses/:id/topics', async c =>
   c.json(await service.getOutline(c.get('db'), c.get('workspaceId'), uuid.parse(c.req.param('id')))),
 );
 // Reading the outline advances any due outline job in the background. The course page polls this while one runs.
+coursesRoutes.get('/courses/:id/topics/:topicId/study', async c =>
+  c.json(
+    await topicStudy(
+      c.get('db'),
+      c.get('workspaceId'),
+      uuid.parse(c.req.param('id')),
+      uuid.parse(c.req.param('topicId')),
+    ),
+  ),
+);
 coursesRoutes.get('/courses/:id/outline', async c => {
   const scope = { workspaceId: c.get('workspaceId'), courseId: uuid.parse(c.req.param('id')) };
   const view = await outline.outlineView(c.get('db'), scope.workspaceId, scope.courseId);
