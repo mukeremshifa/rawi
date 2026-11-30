@@ -7,6 +7,7 @@ import { locate, sectionLocked } from '@shared/domain/exam';
 import type { AnswerValue } from '@shared/domain/types';
 
 import { formatClock } from '@/components/domain';
+import { InlineText } from '@/components/InlineText';
 import { ErrorState, PageLoading, SaveIndicator } from '@/components/states';
 import { useConfirm } from '@/components/ui/alert-dialog';
 import { Button } from '@/components/ui/button';
@@ -421,12 +422,12 @@ export function Run() {
             readOnly={item.checked || locked || (blocked && (!!exam || !pending.current?.path.endsWith('/answers')))}
           />
         )}
-        {item.hinted && (
+        {item.hint && (
           <div className="bg-warning-subtle text-warning-text flex items-start gap-tight rounded-md px-3 py-2.5 text-base">
             <LightbulbIcon className="mt-0.5 size-4 shrink-0" aria-hidden />
             <span>
               <span className="font-medium">Hint. </span>
-              {item.question.explanation.split(/(?<=\.)\s+/)[0]}
+              <InlineText text={item.hint} />
             </span>
           </div>
         )}
