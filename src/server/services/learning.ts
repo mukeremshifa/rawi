@@ -31,6 +31,7 @@ import { hash, lockCourse } from './materials';
 import { bumpPlanner } from './planning';
 import { getCourse } from './workspace';
 import { recordResults } from './questions/results';
+import { hintFor } from './questions/hint';
 import { ApiError, conflict, notFound } from '../errors';
 import type { ReadDb, SocketDb, Transaction } from '../db/client';
 
@@ -200,9 +201,10 @@ export async function ownRun(tx: Transaction, workspaceId: string, id: string) {
   if (!run) throw notFound();
   return run;
 }
-export function publicQuestion(q: VersionedQuestion, show: boolean, hinted: boolean) {
+export function publicQuestion(q: VersionedQuestion, show: boolean) {
   if (show) return q;
   // Supply only answer controls. Sorting choice pools does not encode a key, and a number shows its unit only.
+  // The explanation states the answer, so it waits for marking. A hint is sent on its own.
   return {
     id: q.id,
     courseId: q.courseId,
@@ -214,7 +216,7 @@ export function publicQuestion(q: VersionedQuestion, show: boolean, hinted: bool
     options: q.options,
     template: q.template,
     ...(q.numeric ? { numeric: { value: 0, tolerance: 0, ...(q.numeric.unit ? { unit: q.numeric.unit } : {}) } } : {}),
-    explanation: hinted ? q.explanation.split(/(?<=\.)\s+/)[0]! : '',
+    explanation: '',
     ...(q.sequence ? { sequence: [...q.sequence].sort() } : {}),
     ...(q.pairs
       ? {
@@ -279,13 +281,15 @@ function viewOf(run: typeof learningRuns.$inferSelect, r: Rows<ReturnType<typeof
         const a = answers.find(a => a.itemId === item.id);
         const response = a?.response ?? { kind: 'none' as const };
         const show = run.state === 'submitted' || (!run.exam && (!!a?.checked || !!a?.revealed));
+        const hint = a?.hinted ? hintFor(item.question) : null;
         return {
           id: item.id,
-          question: publicQuestion(item.question, show, !!a?.hinted),
+          question: publicQuestion(item.question, show),
           response,
           checked: !!a?.checked,
           revealed: !!a?.revealed,
           hinted: !!a?.hinted,
+          ...(hint ? { hint } : {}),
           languageSupport: !!a?.languageSupport,
           ...((!run.exam && a?.checked) || run.state === 'submitted'
             ? { feedback: toQuestionAttempt(item.question, response, !!a?.hinted) }
@@ -481,7 +485,7 @@ export async function transition(
     const selfMarked = item.question.format === 'flashcard' || item.question.format === 'self-check';
     if (
       (input.action === 'reveal' && !selfMarked) ||
-      (input.action === 'hint' && (!set.hintsAllowed || item.question.format === 'flashcard')) ||
+      (input.action === 'hint' && (!set.hintsAllowed || selfMarked)) ||
       (input.action === 'check' && (set.feedback !== 'immediate' || selfMarked)) ||
       (input.action === 'language' && item.question.format === 'flashcard')
     )

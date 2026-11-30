@@ -159,6 +159,8 @@ export type RunItem = {
   checked: boolean;
   revealed: boolean;
   hinted: boolean;
+  /** Sent once a hint is taken. It never states the answer, which waits with the explanation for marking. */
+  hint?: string;
   /** A glossary entry or a first-language explanation was opened before checking. */
   languageSupport: boolean;
   feedback?: QuestionAttempt;
