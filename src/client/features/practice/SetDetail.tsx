@@ -2,7 +2,7 @@ import { useRef, useState } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { toast } from 'sonner';
 import { ArchiveIcon, ArchiveRestoreIcon, MoreHorizontalIcon, PencilIcon, PlayIcon } from 'lucide-react';
-import type { LearningRun, LearningSet, VersionedQuestion } from '@shared/contracts/learning';
+import type { LearningRun, LearningSet, SetItemPreview } from '@shared/contracts/learning';
 
 import { DIFFICULTY_LABEL, FORMAT_LABEL } from '@/components/domain';
 import { Page, PageHeader, Section } from '@/components/layout';
@@ -23,7 +23,7 @@ import { useUnsentGuard } from '@/lib/hooks';
 import { activityKeys, keys } from '@/lib/query';
 import { usePageMeta } from '@/lib/shell';
 
-type SetRecord = { set: LearningSet; items: { id: string; question: VersionedQuestion }[] };
+type SetRecord = { set: LearningSet; items: SetItemPreview[] };
 
 /** A saved set: its questions, a summary of its settings, and Start. */
 export function PracticeSet() {

@@ -143,6 +143,11 @@ export const pageQuery = z.strictObject({
   archived: z.enum(['true', 'false', 'all']).default('false'),
 });
 export type VersionedQuestion = Question & { source?: Citation; topicLabel?: string; origin: 'built' | 'generated' };
+/** A question as a saved set lists it before any run. Its answer key and explanation stay on the server. */
+export type SetItemPreview = {
+  id: string;
+  question: Pick<VersionedQuestion, 'prompt' | 'topicLabel' | 'format' | 'difficulty'>;
+};
 export type LearningSet = {
   id: string;
   courseId: string;
