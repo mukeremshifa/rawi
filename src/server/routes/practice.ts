@@ -10,6 +10,7 @@ import {
   transitionInput,
   writeInput,
   pageQuery,
+  type SetItemPreview,
 } from '../../shared/contracts/learning';
 import { practise } from '../services/questions/practice';
 import { jsonInput, type BackendContext } from '../http';
@@ -53,9 +54,14 @@ practiceRoutes.post('/courses/:id/sets', async c =>
 practiceRoutes.get('/sets/:id', async c => {
   const id = uuid.parse(c.req.param('id'));
   const workspace = c.get('workspaceId');
+  const set = await learning.ownPracticeSet(c.get('db'), workspace, id);
+  const items = await learning.setQuestions(c.get('db'), workspace, id);
   return c.json({
-    set: await learning.ownPracticeSet(c.get('db'), workspace, id),
-    items: await learning.setQuestions(c.get('db'), workspace, id),
+    set,
+    items: items.map(({ id, question: q }): SetItemPreview => ({
+      id,
+      question: { prompt: q.prompt, topicLabel: q.topicLabel, format: q.format, difficulty: q.difficulty },
+    })),
   });
 });
 practiceRoutes.patch('/sets/:id', async c =>
