@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { BookOpenIcon, MessageSquareIcon, RotateCcwIcon } from 'lucide-react';
 import type { LearningAttempt, LearningSet } from '@shared/contracts/learning';
 
@@ -10,6 +10,7 @@ import { Button } from '@/components/ui/button';
 import { FieldError } from '@/components/ui/field';
 import { SegmentedControl } from '@/components/ui/segmented-control';
 import { QuestionFeedback } from '@/features/practice/QuestionFeedback';
+import { returnPath } from '@/features/study/plan';
 import { useApi, useSave } from '@/lib/data';
 import { keys } from '@/lib/query';
 import { usePageMeta } from '@/lib/shell';
@@ -24,6 +25,7 @@ const missedOf = (q: AttemptDetail['questions'][number]) =>
 /** Attempt review: the score first, then each question with its outcome and feedback. */
 export function AttemptReview() {
   const { id = '' } = useParams();
+  const [params] = useSearchParams();
   const navigate = useNavigate();
   const data = useApi<AttemptDetail>(`/v1/attempts/${id}`);
   const save = useSave();
@@ -48,6 +50,7 @@ export function AttemptReview() {
       </Page>
     );
   const a = data.data;
+  const topicBack = returnPath(params.get('from'), a.courseId);
   const missed = a.questions.filter(missedOf).slice(0, 50);
   const shown = a.questions.map((q, n) => ({ ...q, n })).filter(q => filter === 'all' || missedOf(q));
   const practiseMissed = () =>
@@ -76,11 +79,20 @@ export function AttemptReview() {
         title={a.title}
         description={`${a.exam ? 'Exam rehearsal' : 'Practice'} · ${formatDate(a.completedAt)}${a.finish === 'expired' ? ' · Ended when time ran out' : ''}`}
         actions={
-          missed.length > 0 ? (
-            <Button loading={save.busy} onClick={practiseMissed}>
-              <RotateCcwIcon />
-              Practise the {missed.length} missed
-            </Button>
+          missed.length > 0 || topicBack ? (
+            <>
+              {topicBack && (
+                <Button asChild variant={missed.length ? 'secondary' : 'primary'}>
+                  <Link to={topicBack}>Back to the topic</Link>
+                </Button>
+              )}
+              {missed.length > 0 && (
+                <Button loading={save.busy} onClick={practiseMissed}>
+                  <RotateCcwIcon />
+                  Practise the {missed.length} missed
+                </Button>
+              )}
+            </>
           ) : undefined
         }
       />

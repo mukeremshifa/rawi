@@ -37,6 +37,8 @@ const Planner = lazy(() => import('@/features/planning/Planner').then(m => ({ de
 const Progress = lazy(() => import('@/features/progress/Progress').then(m => ({ default: m.Progress })));
 const AiOperation = lazy(() => import('@/features/ai/AiOperation').then(m => ({ default: m.AiOperation })));
 const Agent = lazy(() => import('@/features/agent/Agent').then(m => ({ default: m.Agent })));
+const TopicPage = lazy(() => import('@/features/study/Topic').then(m => ({ default: m.TopicPage })));
+const KnowledgeMap = lazy(() => import('@/features/study/Map').then(m => ({ default: m.KnowledgeMap })));
 const Glossary = lazy(() => import('@/features/language/Glossary').then(m => ({ default: m.Glossary })));
 const Exams = lazy(() => import('@/features/exams/Exams').then(m => ({ default: m.Exams })));
 const Run = lazy(() => import('@/features/practice/Runner').then(m => ({ default: m.Run })));
@@ -343,6 +345,8 @@ export function App() {
                     <Route path="/courses" element={<CourseLibrary />} />
                     <Route path="/courses/new" element={<Navigate replace to="/courses?new=1" />} />
                     <Route path="/course/:id" element={<CourseOverview key={location.pathname} />} />
+                    <Route path="/course/:id/topics/:topicId" element={<TopicPage key={location.pathname} />} />
+                    <Route path="/course/:id/map" element={<KnowledgeMap key={location.pathname} />} />
                     <Route path="/course/:id/materials" element={<Materials key={location.pathname} />} />
                     <Route path="/course/:id/glossary" element={<Glossary key={location.pathname} />} />
                     <Route path="/materials/:materialId" element={<MaterialReader key={location.pathname} />} />
@@ -377,5 +381,5 @@ function CourseRedirect() {
 }
 function TopicRedirect() {
   const { id, topicId } = useParams();
-  return <Navigate replace to={`/progress?course=${id}&topic=${topicId}`} />;
+  return <Navigate replace to={`/course/${id}/topics/${topicId}`} />;
 }

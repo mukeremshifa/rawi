@@ -32,6 +32,7 @@ import {
   bankItems,
   preferences,
   tutorSessions,
+  itemResults,
 } from '../db/schema';
 import { operation } from './learning';
 import { hash, validateTopics } from './materials';
@@ -409,6 +410,25 @@ export async function applyProposal(db: SocketDb, workspaceId: string, id: strin
     return { applied: true, revision: data.revision + 1 };
   });
 }
+/**
+ * The study streak: days in a row, ending today or yesterday, with an answered question or a tutor
+ * session with some learning in it. Today does not break it until the day is over.
+ */
+export function studyDays(dates: string[], today: string) {
+  const days = new Set(dates);
+  let streak = 0,
+    day = days.has(today) ? today : addDays(today, -1);
+  while (days.has(day)) {
+    streak++;
+    day = addDays(day, -1);
+  }
+  const week = Array.from({ length: 7 }, (_, i) => {
+    const date = addDays(today, i - 6);
+    return { date, active: days.has(date) };
+  });
+  return { streak, studiedToday: days.has(today), activeDays: days.size, week };
+}
+
 export async function progress(db: SocketDb, workspaceId: string) {
   const { data, extra } = await planningWith(
     db,
@@ -451,24 +471,27 @@ export async function progress(db: SocketDb, workspaceId: string) {
         .select({ courseId: tutorSessions.courseId, source: tutorSessions.source })
         .from(tutorSessions)
         .where(and(eq(tutorSessions.workspaceId, workspaceId), isNull(tutorSessions.topicId))),
+      // Answers by local day, the student's time zone read in the same statement.
+      answeredDays: db
+        .select({
+          day: sql<string>`to_char(${itemResults.at} at time zone coalesce((select ${preferences.timezone} from ${preferences} where ${preferences.workspaceId} = ${workspaceId}), 'UTC'), 'YYYY-MM-DD')`,
+          answered: sql<number>`count(*)::int`,
+        })
+        .from(itemResults)
+        .where(eq(itemResults.workspaceId, workspaceId))
+        .groupBy(sql`1`),
     },
   );
-  const { tutorActivity, runs, looseSessions } = extra;
+  const { tutorActivity, runs, looseSessions, answeredDays } = extra;
   const now = zonedParts(new Date(), data.timezone);
-  const days = [
-    ...new Set([
+  const activity = studyDays(
+    [
+      ...answeredDays.map(d => d.day),
       ...data.attempts.map(a => zonedParts(new Date(a.completedAt!), data.timezone).date),
       ...tutorActivity.flatMap(s => (s.completedAt ? [zonedParts(s.completedAt, data.timezone).date] : [])),
-    ]),
-  ]
-    .sort()
-    .reverse();
-  let streak = 0,
-    day = days.includes(now.date) ? now.date : addDays(now.date, -1);
-  while (days.includes(day)) {
-    streak++;
-    day = addDays(day, -1);
-  }
+    ],
+    now.date,
+  );
   // Work with no topic is never hidden: it rolls up under the material it came from.
   const known = new Set(data.topics.map(t => t.id));
   const sourceOf = new Map(data.questions.map(q => [q.id, q.source?.materialId]));
@@ -532,7 +555,8 @@ export async function progress(db: SocketDb, workspaceId: string) {
     rulesVersion: 'evidence-v1',
     today: now.date,
     timezone: data.timezone,
-    streak,
+    ...activity,
+    answered: answeredDays.reduce((n, d) => n + d.answered, 0),
     topics: data.topics,
     courses: data.courses,
     evidence: [...deriveAllEvidence(data.topics, data.attempts, data.timezone).values()],

@@ -9,13 +9,14 @@ import {
   GraduationCapIcon,
   HomeIcon,
   LayersIcon,
-  LayoutDashboardIcon,
+  ListChecksIcon,
   ListTreeIcon,
   MessageSquareIcon,
   PlusIcon,
   SearchIcon,
   SettingsIcon,
   TrendingUpIcon,
+  WaypointsIcon,
 } from 'lucide-react';
 import type { Course } from '@shared/contracts/workspace';
 import type { SearchResults } from '../../server/api-types';
@@ -85,8 +86,12 @@ export function CommandMenu({
         {course && (
           <CommandGroup heading={course.name}>
             <CommandItem onSelect={() => go(`/course/${course.id}`)}>
-              <LayoutDashboardIcon />
-              Overview
+              <ListChecksIcon />
+              Study plan
+            </CommandItem>
+            <CommandItem onSelect={() => go(`/course/${course.id}/map`)}>
+              <WaypointsIcon />
+              Knowledge map
             </CommandItem>
             <CommandItem onSelect={() => go(`/course/${course.id}/settings`)}>
               <SettingsIcon />
@@ -125,7 +130,7 @@ export function CommandMenu({
           </CommandItem>
           <CommandItem onSelect={() => go('/progress')}>
             <TrendingUpIcon />
-            Progress
+            My learning
           </CommandItem>
           <CommandItem onSelect={() => go('/notifications')}>
             <BellIcon />

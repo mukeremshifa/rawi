@@ -1,6 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
-import { ArrowLeftIcon, ArrowRightIcon, FlagIcon, GridIcon, LightbulbIcon, XIcon } from 'lucide-react';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import {
+  ArrowLeftIcon,
+  ArrowRightIcon,
+  FlagIcon,
+  GridIcon,
+  LightbulbIcon,
+  MessageSquareIcon,
+  XIcon,
+} from 'lucide-react';
 import type { z } from 'zod';
 import { sameAnswer, type LearningRun, type runWriteInput } from '@shared/contracts/learning';
 import { locate, sectionLocked } from '@shared/domain/exam';
@@ -27,6 +35,7 @@ import { Hint } from '@/components/ui/tooltip';
 import { QuestionFeedback } from '@/features/practice/QuestionFeedback';
 import { QuestionView } from '@/features/practice/QuestionView';
 import { QuestionTerms } from '@/features/language/QuestionTerms';
+import { returnPath } from '@/features/study/plan';
 import { useAccount } from '@/lib/account';
 import { request } from '@/lib/api';
 import { useApi, useSave } from '@/lib/data';
@@ -52,10 +61,13 @@ const answered = (a: AnswerValue | undefined) =>
  */
 export function Run() {
   const { id = '' } = useParams();
+  const [params] = useSearchParams();
   const navigate = useNavigate();
   const confirm = useConfirm();
   const { user } = useAccount();
   const record = useApi<LearningRun>(`/v1/runs/${id}`);
+  // A run started from a topic page goes back there, and so do its results.
+  const from = params.get('from');
   const save = useSave();
   const [drafts, setDrafts] = useState<Record<string, AnswerValue>>({});
   const [review, setReview] = useState<LearningRun | null>(null);
@@ -116,7 +128,8 @@ export function Run() {
     record.setData(saved);
     if (saved.attemptId && !Object.keys(remaining).length) {
       allow();
-      navigate(`/attempts/${saved.attemptId}`, { replace: true });
+      const back = returnPath(from, saved.courseId);
+      navigate(`/attempts/${saved.attemptId}${back ? `?from=${encodeURIComponent(back)}` : ''}`, { replace: true });
     }
   }
   function send(write: Write, submit = false) {
@@ -268,7 +281,8 @@ export function Run() {
       </div>
     );
   const r = record.data;
-  const exitTo = `/course/${r.courseId}/practice`;
+  const topicBack = returnPath(from, r.courseId);
+  const exitTo = topicBack ?? `/course/${r.courseId}/practice`;
   if (r.state === 'active' && !item && r.pendingItems > 0) {
     return (
       <div className="mx-auto max-w-2xl px-4 py-16">
@@ -289,7 +303,7 @@ export function Run() {
             </Button>
           )}
           <Button asChild variant="secondary">
-            <Link to={exitTo}>Back to practice</Link>
+            <Link to={exitTo}>{topicBack ? 'Back to the topic' : 'Back to practice'}</Link>
           </Button>
         </div>
       </div>
@@ -307,7 +321,12 @@ export function Run() {
       <header className="bg-background/95 sticky top-0 z-20 border-b backdrop-blur">
         <div className="mx-auto flex h-12 max-w-3xl items-center gap-snug px-3 sm:px-4">
           <Hint label="Exit">
-            <Button asChild variant="ghost" size="icon" aria-label="Exit to practice">
+            <Button
+              asChild
+              variant="ghost"
+              size="icon"
+              aria-label={topicBack ? 'Exit to the topic' : 'Exit to practice'}
+            >
               <Link to={exitTo}>
                 <XIcon />
               </Link>
@@ -430,6 +449,16 @@ export function Run() {
               <InlineText text={item.hint} />
             </span>
           </div>
+        )}
+        {/* Once the hint is used the answer already counts as helped, so the tutor can join in. It
+            opens on the topic in a new tab, since an unchecked question keeps its source to itself. */}
+        {item.hinted && !item.checked && !exam && item.question.topicId && (
+          <Button asChild variant="ghost" size="sm" className="self-start">
+            <a href={`/course/${r.courseId}/tutor?topicId=${item.question.topicId}`} target="_blank" rel="noreferrer">
+              <MessageSquareIcon />
+              Still stuck? Ask the tutor about this topic
+            </a>
+          </Button>
         )}
         {!exam && item.question.format !== 'flashcard' && (
           <QuestionTerms

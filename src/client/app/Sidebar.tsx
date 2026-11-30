@@ -10,12 +10,13 @@ import {
   HomeIcon,
   LanguagesIcon,
   LayersIcon,
-  LayoutDashboardIcon,
+  ListChecksIcon,
   LogOutIcon,
   MessageSquareIcon,
   PlusIcon,
   SettingsIcon,
   TrendingUpIcon,
+  WaypointsIcon,
 } from 'lucide-react';
 import type { Course } from '@shared/contracts/workspace';
 
@@ -86,16 +87,17 @@ export function Sidebar({
     { to: '/courses', label: 'Courses', icon: LayersIcon, match: /^\/courses(\/|$)/ },
     { to: '/planner', label: 'Planner', icon: CalendarDaysIcon },
     { to: '/agent', label: 'Rawi agent', icon: BotIcon },
-    { to: '/progress', label: 'Progress', icon: TrendingUpIcon, match: /^\/(progress|history)(\/|$)/ },
+    { to: '/progress', label: 'My learning', icon: TrendingUpIcon, match: /^\/(progress|history)(\/|$)/ },
   ];
   const sections: Item[] = courseId
     ? [
         {
           to: base,
-          label: 'Overview',
-          icon: LayoutDashboardIcon,
-          match: new RegExp(`^${base}(/overview|/progress.*)?$`),
+          label: 'Study plan',
+          icon: ListChecksIcon,
+          match: new RegExp(`^${base}(/overview|/progress.*|/topics/.*)?$`),
         },
+        { to: `${base}/map`, label: 'Map', icon: WaypointsIcon },
         { to: `${base}/materials`, label: 'Materials', icon: BookOpenIcon },
         { to: `${base}/practice`, label: 'Practice', icon: ClipboardListIcon },
         { to: `${base}/exams`, label: 'Exams', icon: GraduationCapIcon },

@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { uuid } from './workspace';
-import type { Citation } from './document';
+import type { Citation, DocumentBlock, Pagination } from './document';
 import type { Course, Topic } from './workspace';
 import type { Material, MaterialVersion } from './materials';
 import type { PlannedAssessment } from '../domain/types';
@@ -42,6 +42,33 @@ export interface ReadingPlace {
   sectionKey: string;
   depth: TopicDepth;
 }
+/**
+ * A topic to study: the sections it is read from, in reading order, with their text. Sections that
+ * only mention the topic are listed apart, as places to look, without their text.
+ */
+export interface TopicStudy {
+  topicId: string;
+  courseId: string;
+  sections: {
+    id: string;
+    materialId: string;
+    versionId: string;
+    materialTitle: string;
+    key: string;
+    heading: string;
+    depth: Exclude<TopicDepth, 'mentions'>;
+    summary: string | null;
+    keyTerms: string[];
+    /** Reading time at about 230 words a minute, never less than one. */
+    minutes: number;
+    pagination: Pagination;
+    blocks: DocumentBlock[];
+    level: 'not-checked' | 'shaky' | 'learning' | 'secure';
+    dueOn: string | null;
+  }[];
+  mentions: ReadingPlace[];
+}
+
 /** `buildsOn` lists earlier topics whose sections this topic's sections rely on, read from the material. */
 export interface OutlineTopic extends Topic {
   places: ReadingPlace[];

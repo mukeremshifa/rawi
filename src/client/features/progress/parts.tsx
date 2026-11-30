@@ -11,6 +11,7 @@ import { Field, FieldError } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import { NumberField } from '@/components/ui/number-field';
 import { Table, TableBody, TableCell, TableEmpty, TableHead, TableHeader, TableRow } from '@/components/ui/table';
+import { topicPath } from '@/features/study/plan';
 import { useSave } from '@/lib/data';
 import { useUnsentGuard } from '@/lib/hooks';
 import { keys } from '@/lib/query';
@@ -92,7 +93,9 @@ export function TopicReadiness({
         )}
         {topics.map(topic => (
           <li key={topic.id} className="flex flex-col gap-1 py-2.5">
-            <span className="font-medium">{topic.title}</span>
+            <Link to={topicPath(topic.courseId, topic.id)} className="font-medium hover:underline">
+              {topic.title}
+            </Link>
             {showCourse && <span className="text-muted-foreground text-sm">{courseName(row, topic.courseId)}</span>}
             <TopicStatus row={row} topicId={topic.id} />
           </li>
@@ -138,7 +141,9 @@ function ReadinessTable({
           return (
             <TableRow key={topic.id}>
               <TableCell className="max-w-0 min-w-40">
-                <span className="block truncate font-medium">{topic.title}</span>
+                <Link to={topicPath(topic.courseId, topic.id)} className="block truncate font-medium hover:underline">
+                  {topic.title}
+                </Link>
                 {showCourse && (
                   <span className="text-muted-foreground block truncate text-sm">
                     {courseName(row, topic.courseId)}

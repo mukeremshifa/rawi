@@ -219,6 +219,18 @@ are kept apart on purpose. The planner and the home suggestions decide what
 is weak from mastery, so unaided practice counts there, and a close assessment
 still asks for a timed rehearsal.
 
+## Study plan
+
+The course page is a study plan (`features/study/`): the outline's topics in
+order, grouped by week or unit, with the first topic not yet learned open. A
+topic reads as learned once its mastery is learning or secure. A topic's page
+shows its theory, which is the sections that introduce or cover it with their
+summaries and key terms (`services/study.ts`), then a short quiz on the topic
+that returns to the page. Once a hint is used, the question offers the tutor,
+since the answer already counts as helped. The knowledge map puts each topic to
+the right of the topics it builds on. My learning shows the streak, which counts
+days with an answered question or a tutor session with some learning in it.
+
 ## Tutor
 
 `POST /tutor/:id/ask` saves the question and streams the reply in one

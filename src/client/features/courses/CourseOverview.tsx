@@ -8,6 +8,7 @@ import {
   ArrowRightIcon,
   ArrowUpIcon,
   BookOpenIcon,
+  ChevronRightIcon,
   CombineIcon,
   FileTextIcon,
   MoreHorizontalIcon,
@@ -17,6 +18,7 @@ import {
   SettingsIcon,
   Trash2Icon,
   UploadIcon,
+  WaypointsIcon,
 } from 'lucide-react';
 import type { Course } from '@shared/contracts/workspace';
 import type { CorrectionResult, OutlineCorrection, OutlineTopic, OutlineView } from '@shared/contracts/outline';
@@ -47,7 +49,10 @@ import {
 } from '@/components/ui/dropdown-menu';
 import { Field, FieldError } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
-import { ShortList, TopicStatus, type ProgressData } from '@/features/progress/parts';
+import type { ProgressData } from '@/features/progress/parts';
+import { STATE_LABEL, studyPlan, topicPath, type PlanTopic, type StudyPlan } from '@/features/study/plan';
+import { CountMeter, HabitWeek, TopicMark } from '@/features/study/parts';
+import { useTopicPractice } from '@/features/study/practise';
 import { QueueRow, unsettled, useUploadQueue } from '@/features/materials/queue';
 import { ACCEPT, MAX_BATCH, checkFile, dragHasFiles, hashFile, titleFromName } from '@/features/materials/upload';
 import { useApi, useSave } from '@/lib/data';
@@ -63,7 +68,10 @@ const JOB_LINE = { read_syllabus: 'Reading the syllabus', assign_topics: 'Sortin
 const placeLink = (p: { materialId: string; versionId: string; blockId: string | null }) =>
   `/materials/${p.materialId}/versions/${p.versionId}${p.blockId ? `#block-${p.blockId}` : ''}`;
 
-/** Course page: the syllabus, the outline it produced, the materials, and readiness by topic. */
+/**
+ * Course page: the study plan. Progress through the topics, the path of topics with the next one
+ * open, the habit and what is due beside it, and the syllabus and materials it is made from.
+ */
 export function CourseOverview() {
   const { id = '' } = useParams();
   const navigate = useNavigate();
@@ -135,7 +143,7 @@ export function CourseOverview() {
   const row = data.data,
     info = course.data.course;
   const run = row.runs.find(r => r.courseId === id);
-  const topics = row.topics.filter(t => t.courseId === id);
+  const plan = view ? studyPlan(view.topics, row.mastery) : null;
   // Finished practice and finished tutor sessions, newest first.
   const recent = [
     ...row.attempts
@@ -160,52 +168,12 @@ export function CourseOverview() {
       })),
   ]
     .sort((a, b) => b.at.localeCompare(a.at))
-    .slice(0, 5);
-  const secure = row.mastery.filter(m => m.courseId === id && m.level === 'secure').length;
-  const studyNow = (
-    <div className="grid gap-section lg:grid-cols-3">
-      <Section title="Due for review">
-        <ShortList
-          empty="Nothing due."
-          items={row.due
-            .filter(d => d.courseId === id)
-            .slice(0, 6)
-            .map(d => ({
-              key: d.topicId,
-              to: `/course/${id}/practice?topicId=${d.topicId}`,
-              title: row.topics.find(t => t.id === d.topicId)?.title ?? 'Topic',
-              meta:
-                d.daysSince === 0
-                  ? 'Studied today, and part of it is due again'
-                  : d.daysSince === 1
-                    ? '1 day since you studied it'
-                    : `${d.daysSince} days since you studied it`,
-            }))}
-        />
-      </Section>
-      <Section title="Upcoming assessments">
-        <ShortList
-          empty="None planned."
-          items={row.assessments
-            .filter(a => a.courseId === id)
-            .sort((a, b) => a.date.localeCompare(b.date))
-            .map(a => ({ key: a.id, to: '/planner', title: a.title, trailing: <DueLabel date={a.date} /> }))}
-        />
-      </Section>
-      <Section title="Recent activity">
-        <ShortList
-          empty="Nothing finished yet."
-          items={recent.map(a => ({
-            key: a.key,
-            to: a.to,
-            title: a.title,
-            meta: `${a.kind} · ${formatRelative(a.at)}`,
-            trailing: a.score ? <span className="tabular text-muted-foreground text-sm">{a.score}</span> : undefined,
-          }))}
-        />
-      </Section>
-    </div>
-  );
+    .slice(0, 4);
+  const due = row.due.filter(d => d.courseId === id).slice(0, 5);
+  const upcoming = row.assessments
+    .filter(a => a.courseId === id)
+    .sort((a, b) => a.date.localeCompare(b.date))
+    .slice(0, 4);
   const uploads = view && (
     <div className="grid gap-base md:grid-cols-2">
       <SyllabusSlot view={view} onChanged={() => void outline.refetch()} onView={outline.setData} />
@@ -238,6 +206,7 @@ export function CourseOverview() {
       },
     );
   };
+  const current = plan?.current;
   return (
     <Page>
       <PageHeader
@@ -274,44 +243,144 @@ export function CourseOverview() {
                 </DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
-            {run ? (
+            {current && (
               <Button asChild size="lg">
-                <Link to={`/runs/${run.id}`}>
+                <Link to={topicPath(id, current.topic.id)}>
                   Continue
                   <ArrowRightIcon />
                 </Link>
               </Button>
-            ) : (
-              topics.length > 0 && (
-                <Button asChild size="lg">
-                  <Link to={`/course/${id}/practice`}>Start practice</Link>
-                </Button>
-              )
             )}
           </>
         }
       />
       {save.error && <ErrorState title="The course was not updated" detail={save.error} onRetry={save.retry} />}
-      {/* What to study comes first. Adding files leads only while the course has no topics. */}
-      {view && !topics.length && uploads}
-      {topics.length > 0 && studyNow}
-      {outline.error ? (
-        <ErrorState error={outline.error} onRetry={() => void outline.refetch()} />
-      ) : !view ? (
-        <LoadingState lines={4} label="Loading the outline" />
-      ) : (
-        <OutlineSection
-          view={view}
-          summary={topics.length ? `${secure} secure` : undefined}
-          status={topicId => <TopicStatus row={row} topicId={topicId} />}
-          onView={next => {
-            outline.setData(next);
-            void data.refetch();
-          }}
-        />
-      )}
-      {view && topics.length > 0 && uploads}
+      {/* Adding files leads only while the course has no topics. */}
+      {view && !view.topics.length && uploads}
+      <div className="grid items-start gap-section lg:grid-cols-[minmax(0,1fr)_17rem]">
+        <div className="flex min-w-0 flex-col gap-section">
+          {plan && plan.total > 0 && (
+            <div className="grid gap-base sm:grid-cols-2">
+              <CountMeter label="Learned topics" value={plan.learned} total={plan.total} />
+              <CountMeter label="Secure topics" value={plan.secure} total={plan.total} />
+            </div>
+          )}
+          {outline.error ? (
+            <ErrorState error={outline.error} onRetry={() => void outline.refetch()} />
+          ) : !view || !plan ? (
+            <LoadingState lines={4} label="Loading the study plan" />
+          ) : (
+            <OutlineSection
+              view={view}
+              plan={plan}
+              onView={next => {
+                outline.setData(next);
+                void data.refetch();
+              }}
+            />
+          )}
+        </div>
+        <aside className="flex flex-col gap-gutter" aria-label="Your study">
+          <div className="bg-card rounded-lg border p-4 shadow-raised">
+            <HabitWeek streak={row.streak} studiedToday={row.studiedToday} week={row.week} />
+          </div>
+          {run && (
+            <RailBlock title="Practice in progress">
+              <Link to={`/runs/${run.id}`} className="hover:bg-accent -mx-2 flex flex-col rounded-md px-2 py-1.5">
+                <span className="truncate text-base font-medium">{run.title}</span>
+                <span className="text-muted-foreground text-sm">
+                  {run.answered} of {run.total} answered
+                </span>
+              </Link>
+            </RailBlock>
+          )}
+          <RailBlock title="Due for review">
+            {due.length ? (
+              <ul className="flex flex-col">
+                {due.map(d => (
+                  <li key={d.topicId}>
+                    <Link
+                      to={topicPath(id, d.topicId)}
+                      className="hover:bg-accent -mx-2 flex flex-col rounded-md px-2 py-1.5"
+                    >
+                      <span className="truncate text-base">
+                        {row.topics.find(t => t.id === d.topicId)?.title ?? 'Topic'}
+                      </span>
+                      <span className="text-muted-foreground text-sm">
+                        {d.daysSince === 0
+                          ? 'Studied today, due again'
+                          : d.daysSince === 1
+                            ? '1 day since you studied it'
+                            : `${d.daysSince} days since you studied it`}
+                      </span>
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="text-muted-foreground text-sm">Nothing due.</p>
+            )}
+          </RailBlock>
+          <RailBlock title="Upcoming assessments">
+            {upcoming.length ? (
+              <ul className="flex flex-col gap-1">
+                {upcoming.map(a => (
+                  <li key={a.id} className="flex items-baseline justify-between gap-snug">
+                    <Link to="/planner" className="min-w-0 truncate text-base hover:underline">
+                      {a.title}
+                    </Link>
+                    <DueLabel date={a.date} />
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="text-muted-foreground text-sm">None planned.</p>
+            )}
+          </RailBlock>
+          {plan && plan.total > 1 && (
+            <Link
+              to={`/course/${id}/map`}
+              className="hover:bg-accent flex items-center gap-snug rounded-lg border px-4 py-3 transition-colors"
+            >
+              <WaypointsIcon className="text-muted-foreground size-4 shrink-0" aria-hidden />
+              <span className="flex min-w-0 flex-1 flex-col">
+                <span className="text-base font-medium">Knowledge map</span>
+                <span className="text-muted-foreground text-sm">How the topics build on each other</span>
+              </span>
+              <ArrowRightIcon className="text-muted-foreground size-4" aria-hidden />
+            </Link>
+          )}
+          {recent.length > 0 && (
+            <RailBlock title="Recent activity">
+              <ul className="flex flex-col">
+                {recent.map(a => (
+                  <li key={a.key}>
+                    <Link to={a.to} className="hover:bg-accent -mx-2 flex flex-col rounded-md px-2 py-1.5">
+                      <span className="truncate text-base">{a.title}</span>
+                      <span className="text-muted-foreground text-sm">
+                        {a.kind} · {formatRelative(a.at)}
+                        {a.score ? ` · ${a.score}` : ''}
+                      </span>
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            </RailBlock>
+          )}
+        </aside>
+      </div>
+      {view && view.topics.length > 0 && uploads}
     </Page>
+  );
+}
+
+/** A titled block in the course page's side rail. */
+function RailBlock({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <section className="flex flex-col gap-tight">
+      <h2 className="text-muted-foreground text-sm font-medium">{title}</h2>
+      {children}
+    </section>
   );
 }
 
@@ -550,28 +619,28 @@ function MaterialsTarget({ courseId }: { courseId: string }) {
 }
 
 /**
- * The outline, grouped by week or unit. Corrections apply in place: rename,
- * merge, remove, add and reorder, each with one toast and Undo.
+ * The study plan: the outline as one path, grouped by week or unit, with the current topic open.
+ * Corrections apply in place: rename, merge, remove, add and reorder, each with one toast and Undo.
  */
 function OutlineSection({
   view,
-  summary,
-  status: topicStatus,
+  plan,
   onView,
 }: {
   view: OutlineView;
-  /** Added to the topic count, such as how many are secure. */
-  summary?: string;
-  /** Each topic's readiness, shown under it. */
-  status?: (topicId: string) => ReactNode;
+  plan: StudyPlan;
   onView: (view: OutlineView) => void;
 }) {
   const save = useSave();
   const [renaming, setRenaming] = useState<string | null>(null);
   const [merging, setMerging] = useState<OutlineTopic | null>(null);
   const [adding, setAdding] = useState(false);
-  const [open, setOpen] = useState<string | null>(null);
   const courseId = view.course.id;
+  const currentId = plan.current?.topic.id ?? null;
+  // The current topic's group starts open, the rest closed. A course without groups is one open list.
+  const currentModule = plan.modules.findIndex(m => m.topics.some(t => t.topic.id === currentId));
+  const [opened, setOpened] = useState<Set<number>>(() => new Set([Math.max(0, currentModule)]));
+  const grouped = plan.modules.length > 1;
   const invalidate = [keys.progress, keys.planner, keys.course(courseId).topics, keys.course(courseId).materials];
   const undo = (changeId: string) =>
     save.run<CorrectionResult>(
@@ -609,13 +678,99 @@ function OutlineSection({
         : 'Outlined from headings. A closer reading is available when AI budget allows.'
       : null;
   const empty = !view.topics.length;
+  const position = new Map(view.topics.map((t, i) => [t.id, i]));
+  const row = (item: PlanTopic) => {
+    const topic = item.topic;
+    const index = position.get(topic.id)!;
+    const current = topic.id === currentId;
+    return (
+      <li key={topic.id} className="relative flex gap-snug pb-gutter last:pb-0">
+        {/* The path: a line from this mark down to the next one. */}
+        <span
+          aria-hidden
+          className="bg-border-strong absolute top-6 bottom-0 left-[9px] w-0.5 [li:last-child>&]:hidden"
+        />
+        <TopicMark state={item.state} current={current} className="mt-0.5" />
+        <div
+          className={cn(
+            'flex min-w-0 flex-1 flex-col gap-1',
+            current && 'bg-card -mt-2 rounded-lg border px-4 py-3 shadow-raised',
+          )}
+        >
+          <div className="flex items-start gap-tight">
+            <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+              {renaming === topic.id ? (
+                <RenameField
+                  topic={topic}
+                  busy={save.busy}
+                  onCancel={() => setRenaming(null)}
+                  onSave={title => correct({ action: 'rename', topicId: topic.id, title }, () => setRenaming(null))}
+                />
+              ) : (
+                <Link
+                  to={topicPath(courseId, topic.id)}
+                  className={cn('text-base hover:underline', current ? 'font-semibold' : 'font-medium')}
+                >
+                  {topic.title}
+                </Link>
+              )}
+              <span className="text-muted-foreground flex flex-wrap items-center gap-x-snug gap-y-0.5 text-sm">
+                {current && <span className="text-primary-text font-medium">Up next</span>}
+                <span>{STATE_LABEL[item.state]}</span>
+                {item.due && <span className="text-warning-text">Due for review</span>}
+                {item.mastery?.lastDay && item.mastery.daysSince !== null && (
+                  <span>
+                    Studied{' '}
+                    {item.mastery.daysSince === 0
+                      ? 'today'
+                      : item.mastery.daysSince === 1
+                        ? 'yesterday'
+                        : `${item.mastery.daysSince} days ago`}
+                  </span>
+                )}
+                {!item.readable && <span>Nothing to read yet</span>}
+              </span>
+            </div>
+            <RowActions label={`Change ${topic.title}`}>
+              <DropdownMenuItem onSelect={() => setRenaming(topic.id)}>
+                <PencilIcon />
+                Rename
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                disabled={index === 0}
+                onSelect={() => correct({ action: 'move', topicId: topic.id, step: -1 })}
+              >
+                <ArrowUpIcon />
+                Move up
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                disabled={index === view.topics.length - 1}
+                onSelect={() => correct({ action: 'move', topicId: topic.id, step: 1 })}
+              >
+                <ArrowDownIcon />
+                Move down
+              </DropdownMenuItem>
+              <DropdownMenuItem disabled={view.topics.length < 2} onSelect={() => setMerging(topic)}>
+                <CombineIcon />
+                Merge into another topic
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem destructive onSelect={() => correct({ action: 'remove', topicId: topic.id })}>
+                <Trash2Icon />
+                Remove
+              </DropdownMenuItem>
+            </RowActions>
+          </div>
+          {current && <CurrentTopic courseId={courseId} item={item} view={view} />}
+        </div>
+      </li>
+    );
+  };
   return (
     <Section
-      title="Outline"
+      title="Study plan"
       description={
-        empty
-          ? undefined
-          : `${view.topics.length} ${view.topics.length === 1 ? 'topic' : 'topics'}${summary ? `, ${summary}` : ''}`
+        empty ? undefined : `${plan.total} ${plan.total === 1 ? 'topic' : 'topics'}, in the order to study them`
       }
       actions={
         !empty && (
@@ -667,120 +822,40 @@ function OutlineSection({
             Rawi outlines the course from its syllabus, or from your materials once it has read them.
           </p>
         ))}
-      {!empty && (
-        <ol className="border-y">
-          {view.topics.map((topic, index) => {
-            const newModule = index === 0 || view.topics[index - 1]!.module !== topic.module;
-            const expanded = open === topic.id;
+      {!empty && !grouped && <ol className="flex flex-col pt-2">{plan.modules[0]!.topics.map(row)}</ol>}
+      {!empty && grouped && (
+        <div className="flex flex-col border-y">
+          {plan.modules.map((m, i) => {
+            const open = opened.has(i);
             return (
-              <li key={topic.id} className={cn(newModule && index > 0 && 'border-t')}>
-                {newModule && topic.module && (
-                  <p className="text-muted-foreground pt-3 pb-1 text-xs font-medium tracking-wide uppercase">
-                    {topic.module}
-                  </p>
-                )}
-                <div className="flex items-start gap-snug py-2">
-                  <span className="text-muted-foreground tabular w-5 shrink-0 pt-0.5 text-right text-sm">
-                    {index + 1}
+              <div key={i} className={cn(i > 0 && 'border-t')}>
+                <button
+                  type="button"
+                  aria-expanded={open}
+                  onClick={() =>
+                    setOpened(old => {
+                      const next = new Set(old);
+                      if (open) next.delete(i);
+                      else next.add(i);
+                      return next;
+                    })
+                  }
+                  className="hover:bg-accent focus-visible:ring-ring flex w-full items-center gap-snug px-1 py-3 text-left outline-none focus-visible:ring-2"
+                >
+                  <ChevronRightIcon
+                    className={cn('text-muted-foreground size-4 shrink-0 transition-transform', open && 'rotate-90')}
+                    aria-hidden
+                  />
+                  <span className="min-w-0 flex-1 truncate text-base font-medium">{m.label || 'Other topics'}</span>
+                  <span className="text-muted-foreground tabular text-sm whitespace-nowrap">
+                    {m.learned} of {m.topics.length} learned
                   </span>
-                  <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-                    {renaming === topic.id ? (
-                      <RenameField
-                        topic={topic}
-                        busy={save.busy}
-                        onCancel={() => setRenaming(null)}
-                        onSave={title =>
-                          correct({ action: 'rename', topicId: topic.id, title }, () => setRenaming(null))
-                        }
-                      />
-                    ) : (
-                      <span className="text-base font-medium">{topic.title}</span>
-                    )}
-                    {topic.summary && <span className="text-muted-foreground text-sm">{topic.summary}</span>}
-                    {topicStatus?.(topic.id)}
-                    {topic.buildsOn.length > 0 && (
-                      <span className="text-muted-foreground text-sm">
-                        Builds on{' '}
-                        {topic.buildsOn
-                          .map(id => view.topics.find(t => t.id === id)?.title)
-                          .filter(Boolean)
-                          .join(', ')}
-                      </span>
-                    )}
-                    <span className="text-muted-foreground flex flex-wrap gap-x-snug text-sm">
-                      {topic.source && (
-                        <Link
-                          className="hover:underline"
-                          to={placeLink({ ...topic.source, blockId: topic.source.blockIds[0] ?? null })}
-                        >
-                          {sourceLabel(topic)}
-                        </Link>
-                      )}
-                      {topic.places.length > 0 && (
-                        <button
-                          type="button"
-                          className="hover:underline"
-                          aria-expanded={expanded}
-                          onClick={() => setOpen(expanded ? null : topic.id)}
-                        >
-                          Where to read: {topic.places.length} {topic.places.length === 1 ? 'section' : 'sections'}
-                        </button>
-                      )}
-                    </span>
-                    {expanded && (
-                      <ul className="mt-1 flex flex-col gap-0.5 border-l pl-3 text-sm">
-                        {topic.places.map(p => (
-                          <li key={`${p.materialId}:${p.sectionKey}`}>
-                            <Link className="hover:underline" to={placeLink(p)}>
-                              {p.heading ? `${p.heading}, ` : ''}
-                              <span className="text-muted-foreground">
-                                {p.materialTitle}
-                                {p.depth === 'introduces'
-                                  ? ', introduced here'
-                                  : p.depth === 'mentions'
-                                    ? ', mentioned'
-                                    : ''}
-                              </span>
-                            </Link>
-                          </li>
-                        ))}
-                      </ul>
-                    )}
-                  </div>
-                  <RowActions label={`Change ${topic.title}`}>
-                    <DropdownMenuItem onSelect={() => setRenaming(topic.id)}>
-                      <PencilIcon />
-                      Rename
-                    </DropdownMenuItem>
-                    <DropdownMenuItem
-                      disabled={index === 0}
-                      onSelect={() => correct({ action: 'move', topicId: topic.id, step: -1 })}
-                    >
-                      <ArrowUpIcon />
-                      Move up
-                    </DropdownMenuItem>
-                    <DropdownMenuItem
-                      disabled={index === view.topics.length - 1}
-                      onSelect={() => correct({ action: 'move', topicId: topic.id, step: 1 })}
-                    >
-                      <ArrowDownIcon />
-                      Move down
-                    </DropdownMenuItem>
-                    <DropdownMenuItem disabled={view.topics.length < 2} onSelect={() => setMerging(topic)}>
-                      <CombineIcon />
-                      Merge into another topic
-                    </DropdownMenuItem>
-                    <DropdownMenuSeparator />
-                    <DropdownMenuItem destructive onSelect={() => correct({ action: 'remove', topicId: topic.id })}>
-                      <Trash2Icon />
-                      Remove
-                    </DropdownMenuItem>
-                  </RowActions>
-                </div>
-              </li>
+                </button>
+                {open && <ol className="flex flex-col pt-1 pb-gutter pl-1">{m.topics.map(row)}</ol>}
+              </div>
             );
           })}
-        </ol>
+        </div>
       )}
       {adding && (
         <AddTopic
@@ -800,6 +875,51 @@ function OutlineSection({
         onMerge={targetId => correct({ action: 'merge', topicId: merging!.id, targetId }, () => setMerging(null))}
       />
     </Section>
+  );
+}
+
+/** The open card for the topic to study next: what it is, how much there is to read, and the way in. */
+function CurrentTopic({ courseId, item, view }: { courseId: string; item: PlanTopic; view: OutlineView }) {
+  const practice = useTopicPractice(courseId, item.topic.id);
+  const topic = item.topic;
+  const reading = topic.places.filter(p => p.depth !== 'mentions').length;
+  const builds = topic.buildsOn.map(id => view.topics.find(t => t.id === id)?.title).filter(Boolean);
+  return (
+    <div className="flex flex-col gap-snug pt-1">
+      {topic.summary && <p className="text-muted-foreground text-base">{topic.summary}</p>}
+      <span className="text-muted-foreground flex flex-wrap items-center gap-x-snug gap-y-1 text-sm">
+        <span className="inline-flex items-center gap-1.5">
+          <BookOpenIcon className="size-3.5" aria-hidden />
+          {reading ? `${reading} ${reading === 1 ? 'section' : 'sections'} to read` : 'Nothing to read yet'}
+        </span>
+        {topic.source && (
+          <Link
+            className="hover:underline"
+            to={placeLink({ ...topic.source, blockId: topic.source.blockIds[0] ?? null })}
+          >
+            {sourceLabel(topic)}
+          </Link>
+        )}
+        {builds.length > 0 && <span>Builds on {builds.join(', ')}</span>}
+      </span>
+      <div className="flex flex-wrap items-center gap-tight">
+        <Button asChild>
+          <Link to={topicPath(courseId, topic.id)}>
+            {item.state === 'new' ? 'Start reading' : 'Open the topic'}
+            <ArrowRightIcon />
+          </Link>
+        </Button>
+        <Button
+          variant="secondary"
+          loading={practice.starting}
+          disabled={!reading}
+          onClick={() => void practice.start()}
+        >
+          {item.state === 'new' ? 'I know this, check me' : 'Practise'}
+        </Button>
+      </div>
+      {practice.error && <FieldError>{practice.error}</FieldError>}
+    </div>
   );
 }
 
