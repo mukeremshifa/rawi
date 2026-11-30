@@ -874,7 +874,9 @@ function CoversPanel({ material }: { material: Material }) {
               key={t.id}
               className="bg-surface inline-flex items-center gap-1 rounded-full border py-0.5 pr-0.5 pl-2.5 text-sm"
             >
-              {t.title}
+              <Link to={`/course/${material.courseId}/topics/${t.id}`} className="hover:underline">
+                {t.title}
+              </Link>
               <Button
                 variant="ghost"
                 size="icon-sm"

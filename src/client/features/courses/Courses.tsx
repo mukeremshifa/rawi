@@ -33,7 +33,9 @@ import {
   TableLoading,
   TableRow,
 } from '@/components/ui/table';
+import { Meter } from '@/components/Meter';
 import { lastStudied } from '@/features/progress/parts';
+import { courseProgress } from '@/features/study/plan';
 import { useApi, useApiPages, useSave } from '@/lib/data';
 import { useUnsentGuard } from '@/lib/hooks';
 import { keys } from '@/lib/query';
@@ -74,7 +76,7 @@ export function CourseLibrary() {
         .sort()
         .at(-1),
     );
-    return { topics: p.topics.filter(t => t.courseId === id).length, deadline, last };
+    return { progress: courseProgress(p.topics, p.mastery, id), deadline, last };
   };
   const archive = (course: Course) =>
     save.run<Course>(
@@ -144,7 +146,7 @@ export function CourseLibrary() {
             <TableHeader>
               <TableRow>
                 <TableHead>Course</TableHead>
-                <TableHead className="hidden w-20 sm:table-cell">Topics</TableHead>
+                <TableHead className="hidden w-40 sm:table-cell">Topics learned</TableHead>
                 <TableHead className="hidden w-36 md:table-cell">Next deadline</TableHead>
                 <TableHead className="hidden w-32 md:table-cell">Last studied</TableHead>
                 <TableHead className="w-10">
@@ -178,8 +180,21 @@ export function CourseLibrary() {
                         </div>
                       </div>
                     </TableCell>
-                    <TableCell className="text-muted-foreground tabular hidden sm:table-cell">
-                      {f ? f.topics : ''}
+                    <TableCell className="hidden sm:table-cell">
+                      {f &&
+                        (f.progress.total ? (
+                          <span className="flex flex-col gap-1">
+                            <span className="text-muted-foreground tabular text-sm">
+                              {f.progress.learned} of {f.progress.total}
+                            </span>
+                            <Meter
+                              value={f.progress.learned / f.progress.total}
+                              label={`${course.name}: ${f.progress.learned} of ${f.progress.total} topics learned`}
+                            />
+                          </span>
+                        ) : (
+                          <span className="text-muted-foreground text-sm">No topics yet</span>
+                        ))}
                     </TableCell>
                     <TableCell className="hidden md:table-cell">
                       {f &&

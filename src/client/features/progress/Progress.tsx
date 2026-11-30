@@ -1,19 +1,17 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { ArrowRightIcon, SearchIcon } from 'lucide-react';
+import { SearchIcon } from 'lucide-react';
 
 import { MODE_LABEL, Stat, formatDate } from '@/components/domain';
 import { Page, PageHeader, Section, Toolbar } from '@/components/layout';
 import { ErrorState, PageLoading } from '@/components/states';
 import { Avatar } from '@/components/ui/avatar';
 import { Badge } from '@/components/ui/badge';
-import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Select } from '@/components/ui/select';
 import { Table, TableBody, TableCell, TableEmpty, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { ShortList, TopicReadiness, courseName, type ProgressData } from '@/features/progress/parts';
-import { courseProgress, topicPath } from '@/features/study/plan';
-import { CountMeter, HabitWeek } from '@/features/study/parts';
+import { HabitWeek, LearningNow } from '@/features/study/parts';
 import { useAccount } from '@/lib/account';
 import { useApi } from '@/lib/data';
 
@@ -146,10 +144,10 @@ export function Progress() {
     m => topics.some(t => t.id === m.topicId) && (m.level === 'learning' || m.level === 'secure'),
   ).length;
   const topicName = topic ? r.topics.find(t => t.id === topic)?.title : null;
-  const learning = r.courses
-    .filter(c => !c.archived && (!course || c.id === course))
-    .map(c => ({ course: c, progress: courseProgress(r.topics, r.mastery, c.id) }))
-    .filter(c => c.progress.total > 0);
+  // Only when some active course in view has topics, so the section never stands empty.
+  const learning = r.courses.some(
+    c => !c.archived && (!course || c.id === course) && r.topics.some(t => t.courseId === c.id),
+  );
   return (
     <Page>
       <h1 className="sr-only">My learning</h1>
@@ -179,25 +177,9 @@ export function Progress() {
           <HabitWeek streak={r.streak} studiedToday={r.studiedToday} week={r.week} />
         </div>
       </div>
-      {learning.length > 0 && (
+      {learning && (
         <Section title="Learning now">
-          <ul className="grid gap-base md:grid-cols-2">
-            {learning.map(({ course: c, progress: p }) => (
-              <li key={c.id} className="bg-card flex flex-col gap-snug rounded-lg border p-4 shadow-raised">
-                <Link to={`/course/${c.id}`} className="truncate text-base font-semibold hover:underline">
-                  {c.name}
-                </Link>
-                <CountMeter label="Learned topics" value={p.learned} total={p.total} />
-                <CountMeter label="Secure topics" value={p.secure} total={p.total} />
-                <Button asChild variant="secondary" className="self-start">
-                  <Link to={p.currentId ? topicPath(c.id, p.currentId) : `/course/${c.id}`}>
-                    {p.currentId ? 'Continue' : 'Open the study plan'}
-                    <ArrowRightIcon />
-                  </Link>
-                </Button>
-              </li>
-            ))}
-          </ul>
+          <LearningNow courses={r.courses} topics={r.topics} mastery={r.mastery} only={course || undefined} />
         </Section>
       )}
       <Toolbar>

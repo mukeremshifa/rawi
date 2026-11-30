@@ -12,6 +12,7 @@ import { Button } from '@/components/ui/button';
 import { CheckInPrompt, ShortList, courseName, timeOfDay, type ProgressData } from '@/features/progress/parts';
 import { useAccount } from '@/lib/account';
 import { errorMessage, request } from '@/lib/api';
+import { HabitWeek, LearningNow } from '@/features/study/parts';
 import { useApi, useSeed } from '@/lib/data';
 import { cn } from '@/lib/utils';
 
@@ -119,7 +120,10 @@ function SetupChecklist({ row }: { row: ProgressData }) {
   );
 }
 
-/** Home: what to do next, today's plan, unfinished work and deadlines. */
+/**
+ * Home: the next thing to do, the courses in progress with the way back in, today's plan and
+ * unfinished practice, with the study habit and deadlines beside them.
+ */
 export function Home() {
   const me = useAccount();
   const data = useApi<ProgressData>('/v1/progress');
@@ -130,7 +134,11 @@ export function Home() {
       title={`${greeting()}${first ? `, ${first}` : ''}`}
       description={
         data.data
-          ? `${new Date(`${data.data.today}T12:00:00`).toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' })}${data.data.streak ? ` · ${data.data.streak} day streak` : ''}`
+          ? new Date(`${data.data.today}T12:00:00`).toLocaleDateString(undefined, {
+              weekday: 'long',
+              day: 'numeric',
+              month: 'long',
+            })
           : undefined
       }
     />
@@ -157,94 +165,119 @@ export function Home() {
     <Page>
       {header}
       {!started && <SetupChecklist row={row} />}
-      {next && (
-        <section
-          aria-labelledby="next-up"
-          className="bg-card flex flex-col gap-snug rounded-lg border p-5 shadow-raised sm:flex-row sm:items-center sm:gap-gutter"
-        >
-          <div className="flex min-w-0 flex-1 flex-col gap-1">
-            <h2 id="next-up" className="text-muted-foreground text-sm font-medium">
-              Next up · {courseName(row, next.courseId)}
-            </h2>
-            <p className="text-lg font-semibold tracking-tight text-balance">{next.title}</p>
-            <p className="text-muted-foreground text-base">{next.reason}</p>
-          </div>
-          <div className="flex flex-wrap items-center gap-snug sm:shrink-0 sm:flex-nowrap">
-            <span className="text-muted-foreground tabular text-sm whitespace-nowrap">{next.minutes} min</span>
-            {next.topicId && next.kind !== 'setup' && <GuidedStart courseId={next.courseId} topicId={next.topicId} />}
-            <Button asChild size="lg">
-              <Link to={next.to}>
-                Start
-                <ArrowRightIcon />
-              </Link>
-            </Button>
-          </div>
-        </section>
-      )}
-      <CheckInPrompt row={row} />
-      <div className="grid gap-section lg:grid-cols-2">
-        <Section
-          title="Today"
-          actions={
-            <Button asChild variant="ghost" size="sm">
-              <Link to="/planner">Planner</Link>
-            </Button>
-          }
-        >
-          <ShortList
-            empty="Nothing planned for today."
-            items={row.sessions
-              .sort((a, b) => a.startMinutes - b.startMinutes)
-              .map(s => ({
-                key: s.id,
-                to: `/planner?session=${s.id}`,
-                title: s.title,
-                meta: `${timeOfDay(s.startMinutes)} · ${s.durationMinutes} min · ${ACTIVITY_LABEL[s.activity]} · ${courseName(row, s.courseId)}`,
-                trailing: s.status !== 'planned' ? <Badge>{SESSION_STATUS_LABEL[s.status]}</Badge> : undefined,
-              }))}
-          />
-          {planned.length > 0 && <p className="text-muted-foreground text-sm">{planned.length} still to do.</p>}
-        </Section>
-        <Section title="Continue">
-          <ShortList
-            empty="No unfinished practice."
-            items={row.runs.slice(0, 5).map(r => ({
-              key: r.id,
-              to: `/runs/${r.id}`,
-              title: courseName(row, r.courseId),
-              meta: `${r.title} · ${r.answered} of ${r.total} answered · started ${formatRelativeInline(r.startedAt)}`,
-              trailing: <ArrowRightIcon className="text-muted-foreground size-4" aria-hidden />,
-            }))}
-          />
-        </Section>
-        <Section title="Upcoming deadlines">
-          <ShortList
-            empty="No assessments coming up."
-            items={[...row.assessments]
-              .sort((a, b) => a.date.localeCompare(b.date))
-              .slice(0, 6)
-              .map(a => ({
-                key: a.id,
-                to: `/course/${a.courseId}`,
-                title: a.title,
-                meta: courseName(row, a.courseId),
-                trailing: <DueLabel date={a.date} />,
-              }))}
-          />
-        </Section>
-        {row.suggestions.length > 1 && (
-          <Section title="Also worth doing">
+      <div className="grid items-start gap-section lg:grid-cols-[minmax(0,1fr)_19rem]">
+        <div className="flex min-w-0 flex-col gap-section">
+          {next && (
+            <section
+              aria-labelledby="next-up"
+              className="bg-card flex flex-col gap-base rounded-lg border p-5 shadow-raised"
+            >
+              <div className="flex min-w-0 flex-1 flex-col gap-1">
+                <h2 id="next-up" className="text-muted-foreground text-sm font-medium">
+                  Next up · {courseName(row, next.courseId)}
+                </h2>
+                <p className="text-lg font-semibold tracking-tight text-balance">{next.title}</p>
+                <p className="text-muted-foreground text-base">{next.reason}</p>
+              </div>
+              <div className="flex flex-wrap items-center gap-snug">
+                <Button asChild size="lg">
+                  <Link to={next.to}>
+                    Start
+                    <ArrowRightIcon />
+                  </Link>
+                </Button>
+                {next.topicId && next.kind !== 'setup' && (
+                  <GuidedStart courseId={next.courseId} topicId={next.topicId} />
+                )}
+                <span className="text-muted-foreground tabular text-sm whitespace-nowrap">
+                  About {next.minutes} min
+                </span>
+              </div>
+            </section>
+          )}
+          <CheckInPrompt row={row} />
+          {row.topics.length > 0 && (
+            <Section
+              title="Your courses"
+              actions={
+                <Button asChild variant="ghost" size="sm">
+                  <Link to="/progress">My learning</Link>
+                </Button>
+              }
+            >
+              <LearningNow courses={row.courses} topics={row.topics} mastery={row.mastery} />
+            </Section>
+          )}
+          <Section
+            title="Today"
+            actions={
+              <Button asChild variant="ghost" size="sm">
+                <Link to="/planner">Planner</Link>
+              </Button>
+            }
+          >
             <ShortList
-              empty=""
-              items={row.suggestions.slice(1, 5).map(s => ({
-                key: s.id,
-                to: s.to,
-                title: s.title,
-                meta: `${courseName(row, s.courseId)} · ${s.minutes} min`,
-              }))}
+              empty="Nothing planned for today."
+              items={row.sessions
+                .sort((a, b) => a.startMinutes - b.startMinutes)
+                .map(s => ({
+                  key: s.id,
+                  to: `/planner?session=${s.id}`,
+                  title: s.title,
+                  meta: `${timeOfDay(s.startMinutes)} · ${s.durationMinutes} min · ${ACTIVITY_LABEL[s.activity]} · ${courseName(row, s.courseId)}`,
+                  trailing: s.status !== 'planned' ? <Badge>{SESSION_STATUS_LABEL[s.status]}</Badge> : undefined,
+                }))}
+            />
+            {planned.length > 0 && <p className="text-muted-foreground text-sm">{planned.length} still to do.</p>}
+          </Section>
+          {row.runs.length > 0 && (
+            <Section title="Unfinished practice">
+              <ShortList
+                empty=""
+                items={row.runs.slice(0, 5).map(r => ({
+                  key: r.id,
+                  to: `/runs/${r.id}`,
+                  title: r.title,
+                  meta: `${courseName(row, r.courseId)} · ${r.answered} of ${r.total} answered · started ${formatRelativeInline(r.startedAt)}`,
+                  trailing: <ArrowRightIcon className="text-muted-foreground size-4" aria-hidden />,
+                }))}
+              />
+            </Section>
+          )}
+          {row.suggestions.length > 1 && (
+            <Section title="Also worth doing">
+              <ShortList
+                empty=""
+                items={row.suggestions.slice(1, 5).map(s => ({
+                  key: s.id,
+                  to: s.to,
+                  title: s.title,
+                  meta: `${courseName(row, s.courseId)} · ${s.minutes} min`,
+                }))}
+              />
+            </Section>
+          )}
+        </div>
+        <aside className="flex flex-col gap-section" aria-label="Your habit and deadlines">
+          <div className="bg-card rounded-lg border p-4 shadow-raised">
+            <HabitWeek streak={row.streak} studiedToday={row.studiedToday} week={row.week} />
+          </div>
+          <Section title="Upcoming deadlines">
+            <ShortList
+              empty="No assessments coming up."
+              items={[...row.assessments]
+                .sort((a, b) => a.date.localeCompare(b.date))
+                .slice(0, 6)
+                .map(a => ({
+                  key: a.id,
+                  to: `/course/${a.courseId}`,
+                  title: a.title,
+                  meta: courseName(row, a.courseId),
+                  trailing: <DueLabel date={a.date} />,
+                }))}
             />
           </Section>
-        )}
+        </aside>
       </div>
     </Page>
   );

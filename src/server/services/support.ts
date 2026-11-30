@@ -69,7 +69,7 @@ export async function search(db: ReadDb, workspaceId: string, query: string) {
     .orderBy(asc(topics.id))
     .limit(10);
   found.push(
-    ...topicRows.map(r => ({ title: r.title, category: 'Topic', to: `/progress?course=${r.courseId}&topic=${r.id}` })),
+    ...topicRows.map(r => ({ title: r.title, category: 'Topic', to: `/course/${r.courseId}/topics/${r.id}` })),
   );
   return { results: found, limitPerCategory: 10 };
 }
@@ -125,7 +125,7 @@ async function reminders(db: ReadDb | SocketDb | Transaction, workspaceId: strin
         title: data.topics.find(t => t.id === d.topicId)?.title ?? 'Topic review',
         date: today,
         category: 'Due review',
-        to: `/course/${d.courseId}/practice`,
+        to: `/course/${d.courseId}/topics/${d.topicId}`,
       });
   // What the agent sent, such as a goal countdown or a check without support.
   rows.push(...agentRemindersFrom(extra.agent, today));

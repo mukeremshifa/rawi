@@ -1,9 +1,12 @@
-import { CheckIcon, FlameIcon } from 'lucide-react';
+import { Link } from 'react-router-dom';
+import { ArrowRightIcon, CheckIcon, FlameIcon } from 'lucide-react';
+import type { TopicMastery } from '@shared/domain/types';
 
 import { daysUntil, formatDate } from '@/components/domain';
 import { Meter } from '@/components/Meter';
+import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
-import type { TopicState } from '@/features/study/plan';
+import { courseProgress, topicPath, type TopicState } from '@/features/study/plan';
 
 /**
  * A topic's mark on the study plan: an empty ring before any work, a half ring while it needs
@@ -164,5 +167,49 @@ export function HabitWeek({
             : 'Answer one question a day to build a streak.'}
       </p>
     </div>
+  );
+}
+
+/**
+ * Courses in progress: learned and secure topics for each active course with topics, and the way
+ * back into its study plan at the topic to continue with.
+ */
+export function LearningNow({
+  courses,
+  topics,
+  mastery,
+  only,
+  className,
+}: {
+  courses: { id: string; name: string; archived: boolean }[];
+  topics: { id: string; courseId: string }[];
+  mastery: TopicMastery[];
+  /** Show one course only. */
+  only?: string;
+  className?: string;
+}) {
+  const rows = courses
+    .filter(c => !c.archived && (!only || c.id === only))
+    .map(c => ({ course: c, progress: courseProgress(topics, mastery, c.id) }))
+    .filter(c => c.progress.total > 0);
+  if (!rows.length) return null;
+  return (
+    <ul className={cn('grid gap-base md:grid-cols-2', className)}>
+      {rows.map(({ course: c, progress: p }) => (
+        <li key={c.id} className="bg-card flex flex-col gap-snug rounded-lg border p-4 shadow-raised">
+          <Link to={`/course/${c.id}`} className="truncate text-base font-semibold hover:underline">
+            {c.name}
+          </Link>
+          <CountMeter label="Learned topics" value={p.learned} total={p.total} />
+          <CountMeter label="Secure topics" value={p.secure} total={p.total} />
+          <Button asChild variant="secondary" className="self-start">
+            <Link to={p.currentId ? topicPath(c.id, p.currentId) : `/course/${c.id}`}>
+              {p.currentId ? 'Continue' : 'Open the study plan'}
+              <ArrowRightIcon />
+            </Link>
+          </Button>
+        </li>
+      ))}
+    </ul>
   );
 }
