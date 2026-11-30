@@ -27,8 +27,8 @@ export function Landing() {
             Study from your own course materials, with a tutor that shows its sources.
           </h1>
           <p className="text-muted-foreground max-w-prose text-md">
-            Upload your slides, readings and syllabus. Rawi builds an outline of your course, explains each topic from
-            your materials, writes practice questions, and plans what to study before each exam.
+            Upload your slides, readings and syllabus. Rawi turns them into a study plan: your topics in order, each
+            with the sections that teach it and a short quiz, and a plan for what to study before each exam.
           </p>
           <div className="flex flex-wrap gap-tight">
             <Link to="/sign-in" className={buttonVariants({ size: 'lg' })}>
@@ -54,9 +54,9 @@ export function Landing() {
               Ask about any topic. Answers come from your materials and name the passage they rely on. When your
               materials do not cover a question, the tutor says so.
             </Step>
-            <Step n={3} title="Practise and plan">
-              Practice questions and checks for each topic, a readiness view of where you stand, and a study plan that
-              works back from your exam dates.
+            <Step n={3} title="Follow your study plan">
+              Work through your topics in order: read what your materials say about each one, then answer a short quiz.
+              Missed sections come back for review, and a daily streak keeps you going.
             </Step>
           </ol>
         </div>
@@ -74,8 +74,9 @@ export function Landing() {
           <Feature icon={ListChecksIcon} title="Practice and mock exams">
             Questions written from your materials, marked with feedback, and mock exams when you are ready.
           </Feature>
-          <Feature icon={TrendingUpIcon} title="Progress by topic">
-            See which topics are strong, which need review, and what you last studied.
+          <Feature icon={TrendingUpIcon} title="A study plan and a map">
+            Your topics in the order to learn them, which ones are learned or secure, and a map of how they build on
+            each other.
           </Feature>
           <Feature icon={CalendarDaysIcon} title="A plan around your exams">
             Set your exams and the hours you have, and get a plan with reminders as each date comes closer.

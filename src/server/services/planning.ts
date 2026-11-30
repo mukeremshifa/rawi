@@ -537,15 +537,20 @@ export async function progress(db: SocketDb, workspaceId: string) {
     // A tutor suggestion opens a new session on its topic. Whether replies are available is the tutor page's to say.
     const course = `/course/${s.courseId}`,
       topic = s.topicId ? `?topicId=${s.topicId}` : '';
+    // Reading, practice and review on one topic all start from its page on the study plan.
     const to = s.sessionId
       ? `/planner?session=${s.sessionId}`
       : s.kind === 'exam'
         ? `${course}/exams`
         : s.kind === 'tutor'
           ? `${course}/tutor${topic}`
-          : s.kind === 'materials' || s.kind === 'setup'
+          : s.kind === 'setup'
             ? `${course}/materials`
-            : `${course}/practice${topic}`;
+            : s.topicId
+              ? `${course}/topics/${s.topicId}`
+              : s.kind === 'materials'
+                ? `${course}/materials`
+                : `${course}/practice`;
     return { ...s, to };
   });
   return {
