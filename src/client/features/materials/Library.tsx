@@ -152,6 +152,7 @@ export function Materials() {
     <Page>
       <PageHeader
         title="Materials"
+        description="Readings and slides to study from. Practice and the tutor cite them."
         actions={
           <Button size="lg" onClick={() => setAdding(true)}>
             <PlusIcon />
@@ -199,7 +200,6 @@ export function Materials() {
             <TableHeader>
               <TableRow>
                 <TableHead>Title</TableHead>
-                <TableHead className="hidden w-24 sm:table-cell">Kind</TableHead>
                 <TableHead className="hidden w-52 md:table-cell">Covers</TableHead>
                 <TableHead className="hidden w-28 sm:table-cell">Updated</TableHead>
                 <TableHead className="w-10">
@@ -211,54 +211,56 @@ export function Materials() {
               {incoming.map(item => (
                 <IncomingRow key={item.id} item={item} />
               ))}
-              {pages.isPending && <TableLoading colSpan={5} rows={4} />}
+              {pages.isPending && <TableLoading colSpan={4} rows={4} />}
               {!pages.isPending && !pages.items?.length && !incoming.length && (
-                <TableEmpty colSpan={5}>
+                <TableEmpty colSpan={4}>
                   {status === 'true' ? 'No archived materials.' : 'No materials for this topic.'}
                 </TableEmpty>
               )}
               {pages.items?.map(m => (
                 <TableRow key={m.id} onClick={() => navigate(`/materials/${m.id}`)}>
                   <TableCell className="max-w-0">
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-start gap-snug py-1">
                       {m.status === 'ready' || m.status === 'partial' ? (
-                        <BookOpenIcon className="text-muted-foreground size-4 shrink-0" aria-hidden />
+                        <BookOpenIcon className="text-muted-foreground mt-0.5 size-4 shrink-0" aria-hidden />
                       ) : (
-                        <FileIcon className="text-muted-foreground size-4 shrink-0" aria-hidden />
+                        <FileIcon className="text-muted-foreground mt-0.5 size-4 shrink-0" aria-hidden />
                       )}
-                      <Link
-                        to={`/materials/${m.id}`}
-                        onClick={e => e.stopPropagation()}
-                        className="truncate font-medium hover:underline"
-                      >
-                        {m.title}
-                      </Link>
-                      {m.status && m.status !== 'ready' && (
-                        <Badge variant={m.status === 'failed' ? 'danger' : 'outline'} className="shrink-0">
-                          {converting(m) && (
-                            <span className="bg-primary size-1.5 animate-pulse rounded-full" aria-hidden />
+                      <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+                        <div className="flex min-w-0 items-center gap-2">
+                          <Link
+                            to={`/materials/${m.id}`}
+                            onClick={e => e.stopPropagation()}
+                            className="truncate font-medium hover:underline"
+                          >
+                            {m.title}
+                          </Link>
+                          {m.status && m.status !== 'ready' && (
+                            <Badge variant={m.status === 'failed' ? 'danger' : 'outline'} className="shrink-0">
+                              {converting(m) && (
+                                <span className="bg-primary size-1.5 animate-pulse rounded-full" aria-hidden />
+                              )}
+                              {VERSION_STATUS_LABEL[m.status]}
+                            </Badge>
                           )}
-                          {VERSION_STATUS_LABEL[m.status]}
-                        </Badge>
-                      )}
-                      {(m.status === 'ready' || m.status === 'partial') && m.readiness !== 'enriched' && (
-                        <Badge
-                          variant="outline"
-                          className="shrink-0"
-                          title={
-                            m.readiness === 'searchable'
-                              ? 'The tutor can search it. Summaries and facts for practice are still being read.'
-                              : 'Rawi is reading it so the tutor can search it.'
-                          }
-                        >
-                          <span className="bg-primary size-1.5 animate-pulse rounded-full" aria-hidden />
-                          {m.readiness === 'searchable' ? 'Searchable' : 'Reading'}
-                        </Badge>
-                      )}
+                          {(m.status === 'ready' || m.status === 'partial') && m.readiness !== 'enriched' && (
+                            <Badge
+                              variant="outline"
+                              className="shrink-0"
+                              title={
+                                m.readiness === 'searchable'
+                                  ? 'The tutor can search it. Summaries and facts for practice are still being read.'
+                                  : 'Rawi is reading it so the tutor can search it.'
+                              }
+                            >
+                              <span className="bg-primary size-1.5 animate-pulse rounded-full" aria-hidden />
+                              {m.readiness === 'searchable' ? 'Searchable' : 'Reading'}
+                            </Badge>
+                          )}
+                        </div>
+                        <span className="text-muted-foreground text-sm">{MATERIAL_KIND_LABEL[m.kind]}</span>
+                      </div>
                     </div>
-                  </TableCell>
-                  <TableCell className="text-muted-foreground hidden sm:table-cell">
-                    {MATERIAL_KIND_LABEL[m.kind]}
                   </TableCell>
                   <TableCell className="text-muted-foreground hidden max-w-0 truncate text-sm md:table-cell">
                     {topicName(m.topicIds) ||
@@ -292,6 +294,17 @@ export function Materials() {
               ))}
             </TableBody>
           </Table>
+        )}
+        {!empty && !pages.error && (
+          <button
+            type="button"
+            onClick={() => setAdding(true)}
+            className="text-muted-foreground hover:bg-surface hover:text-foreground focus-visible:ring-ring mt-tight flex flex-col items-center gap-1 rounded-lg border border-dashed border-border-strong px-gutter py-gutter text-center outline-none focus-visible:ring-2"
+          >
+            <UploadIcon className="size-4" aria-hidden />
+            <span className="text-foreground text-base font-medium">Drop files to add materials</span>
+            <span className="text-sm">PDF, Word, PowerPoint, Markdown or text, up to 10 files.</span>
+          </button>
         )}
         {pages.hasNextPage && (
           <Button
@@ -336,7 +349,7 @@ export function Materials() {
 function IncomingRow({ item }: { item: QueueItem }) {
   return (
     <TableRow>
-      <TableCell colSpan={5} className="max-w-0 py-2">
+      <TableCell colSpan={4} className="max-w-0 py-2">
         <QueueRow item={item} />
       </TableCell>
     </TableRow>

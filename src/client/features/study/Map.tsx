@@ -3,8 +3,8 @@ import { Link, useParams } from 'react-router-dom';
 import type { OutlineTopic, OutlineView } from '@shared/contracts/outline';
 
 import { MEDIA_DESKTOP, Page, PageHeader, useMediaQuery } from '@/components/layout';
+import type { ReactNode } from 'react';
 import { EmptyState, ErrorState, PageLoading } from '@/components/states';
-import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import type { ProgressData } from '@/features/progress/parts';
 import { STATE_LABEL, mapColumns, studyPlan, topicPath, type PlanTopic, type TopicState } from '@/features/study/plan';
@@ -89,15 +89,10 @@ export function KnowledgeMap() {
     );
   const items = new Map(plan.items.map(i => [i.topic.id, i]));
   const counts = (state: TopicState[]) => plan.items.filter(i => state.includes(i.state)).length;
-  return (
-    <Page width={desktop ? 'full' : 'wide'} className={cn(desktop && 'gap-section px-gutter py-8')}>
-      <div className={cn(desktop && 'mx-auto w-full max-w-5xl')}>{header}</div>
-      <div
-        className={cn(
-          'flex flex-wrap items-center gap-x-gutter gap-y-snug text-sm',
-          desktop && 'mx-auto w-full max-w-5xl',
-        )}
-      >
+  const body = (
+    <>
+      {header}
+      <div className="flex flex-wrap items-center gap-x-gutter gap-y-snug text-sm">
         <span className="text-muted-foreground">
           <span className="text-foreground tabular font-medium">{counts(['new', 'started'])}</span> to learn
         </span>
@@ -111,22 +106,96 @@ export function KnowledgeMap() {
         <Legend />
       </div>
       {!layout.edges.length && (
-        <p className={cn('text-muted-foreground text-sm', desktop && 'mx-auto w-full max-w-5xl')}>
+        <p className="text-muted-foreground text-sm">
           Your materials do not show any topic building on another yet, so the map follows the course order.
         </p>
       )}
-      {desktop ? (
-        <MapCanvas
-          courseId={id}
-          columns={layout.columns}
-          edges={layout.edges}
-          items={items}
-          currentId={plan.current?.topic.id ?? null}
-        />
-      ) : (
+    </>
+  );
+  if (!desktop)
+    return (
+      <Page>
+        {body}
         <MapList courseId={id} columns={layout.columns} items={items} currentId={plan.current?.topic.id ?? null} />
-      )}
+      </Page>
+    );
+  return (
+    <Page width="full" className="lg:flex-row">
+      <MapCanvas
+        courseId={id}
+        columns={layout.columns}
+        edges={layout.edges}
+        items={items}
+        currentId={plan.current?.topic.id ?? null}
+        header={body}
+      />
     </Page>
+  );
+}
+
+/** The chosen topic beside the map: where it sits, what it needs and what needs it, and the way in. */
+function TopicPanel({
+  courseId,
+  item,
+  items,
+  edges,
+  current,
+}: {
+  courseId: string;
+  item: PlanTopic;
+  items: Map<string, PlanTopic>;
+  edges: Edge[];
+  current: boolean;
+}) {
+  const topic = item.topic;
+  const needs = edges.filter(e => e.to === topic.id).flatMap(e => items.get(e.from) ?? []);
+  const leads = edges.filter(e => e.from === topic.id).flatMap(e => items.get(e.to) ?? []);
+  const list = (title: string, rows: PlanTopic[]) =>
+    rows.length > 0 && (
+      <section className="flex flex-col gap-tight">
+        <h3 className="text-muted-foreground text-sm">{title}</h3>
+        <ul className="flex flex-col gap-tight">
+          {rows.map(r => (
+            <li key={r.topic.id}>
+              <Link
+                to={topicPath(courseId, r.topic.id)}
+                className="hover:text-foreground flex items-start gap-tight text-base"
+              >
+                <TopicMark state={r.state} className="mt-0.5 size-4" />
+                <span className="min-w-0">
+                  {r.topic.title}
+                  <span className="sr-only">, {STATE_LABEL[r.state]}</span>
+                </span>
+              </Link>
+            </li>
+          ))}
+        </ul>
+      </section>
+    );
+  return (
+    <aside
+      aria-label="Chosen topic"
+      className="bg-background sticky top-0 flex max-h-[calc(100dvh-3rem)] w-80 shrink-0 flex-col gap-gutter overflow-y-auto border-l p-gutter"
+    >
+      <div className="flex flex-col gap-1.5">
+        <span className="text-muted-foreground text-sm">
+          {[topic.module, current ? 'Up next' : STATE_LABEL[item.state]].filter(Boolean).join(' · ')}
+        </span>
+        <h2 className="text-lg leading-snug font-semibold tracking-tight">{topic.title}</h2>
+        {topic.summary && <p className="text-muted-foreground text-base">{topic.summary}</p>}
+      </div>
+      {(needs.length > 0 || leads.length > 0) && (
+        <div className="flex flex-col gap-gutter border-t pt-gutter">
+          {list('Builds on', needs)}
+          {list('Leads to', leads)}
+        </div>
+      )}
+      <div className="mt-auto border-t pt-base">
+        <Button asChild>
+          <Link to={topicPath(courseId, topic.id)}>Open the topic</Link>
+        </Button>
+      </div>
+    </aside>
   );
 }
 
@@ -149,18 +218,27 @@ function MapCanvas({
   edges,
   items,
   currentId,
+  header,
 }: {
   courseId: string;
   columns: { label: string; topics: OutlineTopic[] }[];
   edges: Edge[];
   items: Map<string, PlanTopic>;
   currentId: string | null;
+  header: ReactNode;
 }) {
   const inner = useRef<HTMLDivElement>(null);
   const cards = useRef(new Map<string, HTMLElement>());
   const [boxes, setBoxes] = useState<Map<string, Box>>(new Map());
   const [size, setSize] = useState({ width: 0, height: 0 });
   const [chosen, setChosen] = useState<string | null>(null);
+  // The panel keeps the last topic looked at, so moving to it does not clear it.
+  const [shown, setShown] = useState<string | null>(null);
+  const choose = (topicId: string | null) => {
+    setChosen(topicId);
+    if (topicId) setShown(topicId);
+  };
+  const panel = items.get(shown ?? currentId ?? '') ?? [...items.values()][0];
   // Card positions are measured, so the links follow whatever height a title wraps to.
   useLayoutEffect(() => {
     const node = inner.current;
@@ -195,86 +273,98 @@ function MapCanvas({
     return set;
   }, [chosen, edges]);
   return (
-    <div className="overflow-x-auto pb-4">
-      <div ref={inner} className="relative mx-auto flex w-max min-w-full justify-center gap-x-16 px-gutter">
-        <svg
-          aria-hidden
-          className="pointer-events-none absolute top-0 left-0"
-          width={size.width}
-          height={size.height}
-          viewBox={`0 0 ${size.width} ${size.height}`}
-        >
-          {edges.map(e => {
-            const a = boxes.get(e.from),
-              b = boxes.get(e.to);
-            if (!a || !b) return null;
-            const forward = a.right <= b.left;
-            const x1 = forward ? a.right : a.left,
-              y1 = (a.top + a.bottom) / 2,
-              x2 = forward ? b.left : b.right,
-              y2 = (b.top + b.bottom) / 2;
-            const bend = Math.max(32, Math.abs(x2 - x1) / 2);
-            const lit = !!related && related.has(e.from) && related.has(e.to) && (e.from === chosen || e.to === chosen);
-            return (
-              <path
-                key={`${e.from}:${e.to}`}
-                d={`M ${x1} ${y1} C ${x1 + (forward ? bend : -bend)} ${y1}, ${x2 - (forward ? bend : -bend)} ${y2}, ${x2} ${y2}`}
-                fill="none"
-                strokeWidth={lit ? 2 : 1.25}
-                className={cn(
-                  'transition-[stroke,opacity] duration-150',
-                  lit ? 'stroke-primary' : 'stroke-border-strong',
-                  related && !lit && 'opacity-30',
-                )}
-              />
-            );
-          })}
-        </svg>
-        {columns.map((column, i) => (
-          <section key={i} className="relative flex w-56 shrink-0 flex-col gap-snug" aria-label={column.label}>
-            <h2 className="text-muted-foreground truncate text-xs font-medium tracking-wide uppercase">
-              {column.label}
-            </h2>
-            <ul className="flex flex-col gap-snug">
-              {column.topics.map(topic => {
-                const item = items.get(topic.id)!;
+    <>
+      <div className="flex min-w-0 flex-1 flex-col gap-section px-gutter py-8">
+        {header}
+        <div className="-mx-gutter overflow-x-auto pb-4">
+          <div ref={inner} className="relative flex w-max min-w-full gap-x-16 px-gutter">
+            <svg
+              aria-hidden
+              className="pointer-events-none absolute top-0 left-0"
+              width={size.width}
+              height={size.height}
+              viewBox={`0 0 ${size.width} ${size.height}`}
+            >
+              {edges.map(e => {
+                const a = boxes.get(e.from),
+                  b = boxes.get(e.to);
+                if (!a || !b) return null;
+                const forward = a.right <= b.left;
+                const x1 = forward ? a.right : a.left,
+                  y1 = (a.top + a.bottom) / 2,
+                  x2 = forward ? b.left : b.right,
+                  y2 = (b.top + b.bottom) / 2;
+                const bend = Math.max(32, Math.abs(x2 - x1) / 2);
+                const lit =
+                  !!related && related.has(e.from) && related.has(e.to) && (e.from === chosen || e.to === chosen);
                 return (
-                  <li key={topic.id}>
-                    <Link
-                      ref={node => {
-                        if (node) cards.current.set(topic.id, node);
-                        else cards.current.delete(topic.id);
-                      }}
-                      to={topicPath(courseId, topic.id)}
-                      onMouseEnter={() => setChosen(topic.id)}
-                      onMouseLeave={() => setChosen(null)}
-                      onFocus={() => setChosen(topic.id)}
-                      onBlur={() => setChosen(null)}
-                      className={cn(
-                        'bg-card focus-visible:ring-ring relative flex flex-col gap-1.5 rounded-lg border px-3 py-2.5 shadow-raised outline-none transition-[opacity,border-color] duration-150 focus-visible:ring-2',
-                        topic.id === currentId && 'border-primary',
-                        chosen === topic.id && 'border-primary',
-                        related && !related.has(topic.id) && 'opacity-40',
-                      )}
-                    >
-                      <span className="flex items-start gap-tight">
-                        <TopicMark state={item.state} current={topic.id === currentId} className="mt-0.5 size-4" />
-                        <span className="min-w-0 flex-1 text-sm leading-snug font-medium">{topic.title}</span>
-                      </span>
-                      <span className="text-muted-foreground flex flex-wrap items-center gap-1.5 pl-6 text-xs">
-                        {STATE_LABEL[item.state]}
-                        {item.due && <span className="text-warning-text">· Due</span>}
-                        {topic.id === currentId && <Badge variant="accent">Learn next</Badge>}
-                      </span>
-                    </Link>
-                  </li>
+                  <path
+                    key={`${e.from}:${e.to}`}
+                    d={`M ${x1} ${y1} C ${x1 + (forward ? bend : -bend)} ${y1}, ${x2 - (forward ? bend : -bend)} ${y2}, ${x2} ${y2}`}
+                    fill="none"
+                    strokeWidth={lit ? 2 : 1.25}
+                    className={cn(
+                      'transition-[stroke,opacity] duration-150',
+                      lit ? 'stroke-primary' : 'stroke-border-strong',
+                      related && !lit && 'opacity-30',
+                    )}
+                  />
                 );
               })}
-            </ul>
-          </section>
-        ))}
+            </svg>
+            {columns.map((column, i) => (
+              <section key={i} className="relative flex w-56 shrink-0 flex-col gap-snug" aria-label={column.label}>
+                <h2 className="text-muted-foreground truncate text-sm">{column.label}</h2>
+                <ul className="flex flex-col gap-snug">
+                  {column.topics.map(topic => {
+                    const item = items.get(topic.id)!;
+                    return (
+                      <li key={topic.id}>
+                        <Link
+                          ref={node => {
+                            if (node) cards.current.set(topic.id, node);
+                            else cards.current.delete(topic.id);
+                          }}
+                          to={topicPath(courseId, topic.id)}
+                          onMouseEnter={() => choose(topic.id)}
+                          onMouseLeave={() => choose(null)}
+                          onFocus={() => choose(topic.id)}
+                          onBlur={() => choose(null)}
+                          className={cn(
+                            'bg-card focus-visible:ring-ring relative flex flex-col gap-1.5 rounded-lg border px-3 py-2.5 shadow-raised outline-none transition-[opacity,border-color] duration-150 focus-visible:ring-2',
+                            topic.id === currentId && 'border-primary bg-primary-subtle',
+                            chosen === topic.id && 'border-primary',
+                            related && !related.has(topic.id) && 'opacity-40',
+                          )}
+                        >
+                          <span className="flex items-start gap-tight">
+                            <TopicMark state={item.state} current={topic.id === currentId} className="mt-0.5 size-4" />
+                            <span className="min-w-0 flex-1 text-sm leading-snug font-medium">{topic.title}</span>
+                          </span>
+                          <span className="text-muted-foreground flex flex-wrap items-center gap-1.5 pl-6 text-xs">
+                            {STATE_LABEL[item.state]}
+                            {item.due && <span className="text-warning-text">· Due</span>}
+                          </span>
+                        </Link>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </section>
+            ))}
+          </div>
+        </div>
       </div>
-    </div>
+      {panel && (
+        <TopicPanel
+          courseId={courseId}
+          item={panel}
+          items={items}
+          edges={edges}
+          current={panel.topic.id === currentId}
+        />
+      )}
+    </>
   );
 }
 
@@ -294,7 +384,7 @@ function MapList({
     <div className="flex flex-col gap-section">
       {columns.map((column, i) => (
         <section key={i} className="flex flex-col gap-tight">
-          <h2 className="text-muted-foreground text-xs font-medium tracking-wide uppercase">{column.label}</h2>
+          <h2 className="text-muted-foreground text-sm">{column.label}</h2>
           <ul className="flex flex-col divide-y border-y">
             {column.topics.map(topic => {
               const item = items.get(topic.id)!;
