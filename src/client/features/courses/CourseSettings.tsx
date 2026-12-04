@@ -3,7 +3,9 @@ import { useParams } from 'react-router-dom';
 import { toast } from 'sonner';
 import { courseFields, type Course } from '@shared/contracts/workspace';
 
-import { Page, PageHeader, SectionHeader } from '@/components/layout';
+import { ArchiveIcon, ArchiveRestoreIcon, InfoIcon } from 'lucide-react';
+
+import { Page, PageHeader } from '@/components/layout';
 import { ErrorState, PageLoading, SaveIndicator } from '@/components/states';
 import { useConfirm } from '@/components/ui/alert-dialog';
 import { Badge } from '@/components/ui/badge';
@@ -106,14 +108,15 @@ function LoadedSettings({ initial, onSaved }: { initial: Course; onSaved: (cours
     <Page width="narrow">
       <PageHeader
         title="Course settings"
-        description={base.name}
+        description="The outline lives on the course page."
         actions={base.archived ? <Badge>Archived</Badge> : undefined}
       />
       {save.conflict && (
-        <div className="bg-warning-subtle text-warning-text flex flex-wrap items-center gap-snug rounded-md px-3 py-2 text-sm">
+        <div className="bg-warning-subtle text-warning-text border-warning/40 flex flex-wrap items-center gap-snug rounded-lg border px-base py-snug text-sm">
+          <InfoIcon className="size-4 shrink-0" aria-hidden />
           <span className="flex-1">This course changed in another tab. Your edits are kept here.</span>
           <Button size="sm" variant="secondary" onClick={() => void loadReview()}>
-            Review latest
+            Compare
           </Button>
         </div>
       )}
@@ -126,8 +129,8 @@ function LoadedSettings({ initial, onSaved }: { initial: Course; onSaved: (cours
         }}
       >
         <section className="flex flex-col gap-1">
-          <div className="divide-y border-y">
-            <Field layout="row" label="Course name" required>
+          <div className="flex flex-col gap-gutter border-t pt-gutter">
+            <Field label="Course name" required>
               <Input
                 maxLength={200}
                 value={fields.name}
@@ -135,7 +138,6 @@ function LoadedSettings({ initial, onSaved }: { initial: Course; onSaved: (cours
               />
             </Field>
             <Field
-              layout="row"
               label="Description"
               optional
               description="A sentence about the course. Shown on the course page and given to the tutor."
@@ -148,31 +150,36 @@ function LoadedSettings({ initial, onSaved }: { initial: Course; onSaved: (cours
             </Field>
           </div>
           {invalid && <FieldError className="pt-2">{invalid}</FieldError>}
-          <div className="flex flex-wrap items-center justify-end gap-snug pt-3">
+          <div className="mt-gutter flex flex-wrap items-center justify-end gap-snug border-t pt-base">
             <SaveIndicator
               status={save.status}
               dirty={dirty}
               error={save.conflict ? undefined : save.error}
               onRetry={save.conflict ? undefined : save.retry}
             />
+            {dirty && !save.busy && (
+              <Button type="button" variant="ghost" onClick={() => setFields(fieldsOf(base))}>
+                Undo
+              </Button>
+            )}
             <Button type="submit" loading={save.busy} disabled={(!dirty && !save.pending) || save.conflict}>
-              Save changes
+              Save
             </Button>
           </div>
         </section>
-        <section className="flex flex-col gap-snug">
-          <SectionHeader
-            title={base.archived ? 'Restore course' : 'Archive course'}
-            description={
-              base.archived
+        <section className="flex flex-wrap items-start justify-between gap-x-gutter gap-y-snug border-t pt-section">
+          <div className="flex max-w-md flex-col gap-1">
+            <h2 className="text-md font-semibold">{base.archived ? 'Restore' : 'Archive'}</h2>
+            <p className="text-muted-foreground text-base">
+              {base.archived
                 ? 'Return it to your active courses.'
-                : 'Remove it from your active courses. Everything in it is kept, and you can restore it any time.'
-            }
-          />
+                : 'Archived courses leave the sidebar and the planner. Everything is kept and you can restore it.'}
+            </p>
+            {dirty && <p className="text-muted-foreground text-sm">Save or undo your changes first.</p>}
+          </div>
           <Button
             type="button"
             variant="secondary"
-            className="self-start"
             disabled={save.busy || dirty || save.conflict}
             onClick={async () => {
               if (
@@ -186,9 +193,9 @@ function LoadedSettings({ initial, onSaved }: { initial: Course; onSaved: (cours
                 submit(!base.archived);
             }}
           >
+            {base.archived ? <ArchiveRestoreIcon /> : <ArchiveIcon />}
             {base.archived ? 'Restore course' : 'Archive course'}
           </Button>
-          {dirty && <p className="text-muted-foreground text-sm">Save or undo your changes first.</p>}
         </section>
       </form>
 
