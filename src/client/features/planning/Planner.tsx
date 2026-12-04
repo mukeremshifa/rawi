@@ -554,7 +554,9 @@ function WeekGrid({
                 >
                   <span
                     className={cn(
-                      'line-clamp-2 text-xs leading-snug font-medium break-words',
+                      // A short block keeps the title to one line, so its time still shows.
+                      y(s.startMinutes + s.durationMinutes) - y(s.startMinutes) < 52 ? 'line-clamp-1' : 'line-clamp-2',
+                      'text-xs leading-snug font-medium break-words',
                       s.status === 'skipped' && 'line-through',
                     )}
                   >
