@@ -291,7 +291,7 @@ export function DueLabel({ date, className }: { date: string; className?: string
     <span
       className={cn(
         'tabular text-sm whitespace-nowrap',
-        urgent ? 'text-danger-text font-medium' : 'text-muted-foreground',
+        urgent ? 'text-warning-text' : 'text-muted-foreground',
         className,
       )}
       title={formatDate(`${date}T12:00:00`)}

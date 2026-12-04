@@ -134,7 +134,7 @@ export function HabitWeek({
           aria-hidden
           fill={streak ? 'currentColor' : 'none'}
         />
-        <span className="tabular text-xl font-semibold tracking-tight">{streak}</span>
+        <span className="tabular text-2xl leading-none font-semibold tracking-tight">{streak}</span>
         <span className="text-muted-foreground text-sm">{streak === 1 ? 'day in a row' : 'days in a row'}</span>
       </div>
       <ol className="grid grid-cols-7 gap-1" aria-label="The last seven days">
@@ -179,6 +179,7 @@ export function LearningNow({
   topics,
   mastery,
   only,
+  compact,
   className,
 }: {
   courses: { id: string; name: string; archived: boolean }[];
@@ -186,6 +187,8 @@ export function LearningNow({
   mastery: TopicMastery[];
   /** Show one course only. */
   only?: string;
+  /** Rows under hairlines for a side column, rather than cards. */
+  compact?: boolean;
   className?: string;
 }) {
   const rows = courses
@@ -193,21 +196,48 @@ export function LearningNow({
     .map(c => ({ course: c, progress: courseProgress(topics, mastery, c.id) }))
     .filter(c => c.progress.total > 0);
   if (!rows.length) return null;
+  if (compact)
+    return (
+      <ul className={cn('divide-y border-y', className)}>
+        {rows.map(({ course: c, progress: p }) => (
+          <li key={c.id} className="flex flex-col gap-snug py-base">
+            <div className="flex items-baseline justify-between gap-snug">
+              <Link to={`/course/${c.id}`} className="min-w-0 truncate text-base font-medium hover:underline">
+                {c.name}
+              </Link>
+              <Link
+                to={p.currentId ? topicPath(c.id, p.currentId) : `/course/${c.id}`}
+                className="text-muted-foreground hover:text-foreground inline-flex shrink-0 items-center gap-1 text-sm"
+              >
+                {p.currentId ? 'Continue' : 'Open'}
+                <ArrowRightIcon className="size-3.5" aria-hidden />
+              </Link>
+            </div>
+            <CountMeter label="Learned" value={p.learned} total={p.total} />
+            <CountMeter label="Secure" value={p.secure} total={p.total} />
+          </li>
+        ))}
+      </ul>
+    );
   return (
     <ul className={cn('grid gap-base md:grid-cols-2', className)}>
       {rows.map(({ course: c, progress: p }) => (
-        <li key={c.id} className="bg-card flex flex-col gap-snug rounded-lg border p-4 shadow-raised">
+        <li key={c.id} className="bg-card flex flex-col gap-snug rounded-lg border p-base shadow-raised">
           <Link to={`/course/${c.id}`} className="truncate text-base font-semibold hover:underline">
             {c.name}
           </Link>
-          <CountMeter label="Learned topics" value={p.learned} total={p.total} />
-          <CountMeter label="Secure topics" value={p.secure} total={p.total} />
-          <Button asChild variant="secondary" className="self-start">
-            <Link to={p.currentId ? topicPath(c.id, p.currentId) : `/course/${c.id}`}>
-              {p.currentId ? 'Continue' : 'Open the study plan'}
-              <ArrowRightIcon />
-            </Link>
-          </Button>
+          <div className="flex items-center gap-base">
+            <div className="flex min-w-0 flex-1 flex-col gap-tight">
+              <CountMeter label="Learned topics" value={p.learned} total={p.total} />
+              <CountMeter label="Secure topics" value={p.secure} total={p.total} />
+            </div>
+            <Button asChild variant="secondary" className="shrink-0">
+              <Link to={p.currentId ? topicPath(c.id, p.currentId) : `/course/${c.id}`}>
+                {p.currentId ? 'Continue' : 'Open'}
+                <ArrowRightIcon />
+              </Link>
+            </Button>
+          </div>
         </li>
       ))}
     </ul>

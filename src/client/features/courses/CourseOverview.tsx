@@ -257,14 +257,14 @@ export function CourseOverview() {
       {save.error && <ErrorState title="The course was not updated" detail={save.error} onRetry={save.retry} />}
       {/* Adding files leads only while the course has no topics. */}
       {view && !view.topics.length && uploads}
+      {plan && plan.total > 0 && (
+        <div className="grid gap-x-section gap-y-base border-y py-base sm:grid-cols-2">
+          <CountMeter label="Learned topics" value={plan.learned} total={plan.total} />
+          <CountMeter label="Secure topics" value={plan.secure} total={plan.total} />
+        </div>
+      )}
       <div className="grid items-start gap-section lg:grid-cols-[minmax(0,1fr)_17rem]">
         <div className="flex min-w-0 flex-col gap-section">
-          {plan && plan.total > 0 && (
-            <div className="grid gap-base sm:grid-cols-2">
-              <CountMeter label="Learned topics" value={plan.learned} total={plan.total} />
-              <CountMeter label="Secure topics" value={plan.secure} total={plan.total} />
-            </div>
-          )}
           {outline.error ? (
             <ErrorState error={outline.error} onRetry={() => void outline.refetch()} />
           ) : !view || !plan ? (
@@ -280,7 +280,7 @@ export function CourseOverview() {
             />
           )}
         </div>
-        <aside className="flex flex-col gap-gutter" aria-label="Your study">
+        <aside className="flex flex-col gap-base [&>*+*]:border-t [&>*+*]:pt-base" aria-label="Your study">
           <div className="bg-card rounded-lg border p-4 shadow-raised">
             <HabitWeek streak={row.streak} studiedToday={row.studiedToday} week={row.week} />
           </div>
@@ -694,11 +694,11 @@ function OutlineSection({
         <div
           className={cn(
             'flex min-w-0 flex-1 flex-col gap-1',
-            current && 'bg-card -mt-2 rounded-lg border px-4 py-3 shadow-raised',
+            current && 'bg-card -mt-2 gap-tight rounded-lg border p-gutter py-base shadow-raised',
           )}
         >
           <div className="flex items-start gap-tight">
-            <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+            <div className={cn('flex min-w-0 flex-1 flex-col gap-0.5', current && 'flex-col-reverse gap-1')}>
               {renaming === topic.id ? (
                 <RenameField
                   topic={topic}
@@ -709,7 +709,10 @@ function OutlineSection({
               ) : (
                 <Link
                   to={topicPath(courseId, topic.id)}
-                  className={cn('text-base hover:underline', current ? 'font-semibold' : 'font-medium')}
+                  className={cn(
+                    'hover:underline',
+                    current ? 'font-serif text-lg leading-snug font-semibold' : 'text-base font-medium',
+                  )}
                 >
                   {topic.title}
                 </Link>

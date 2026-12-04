@@ -376,6 +376,16 @@ export function Planner() {
                       setAssessment({ ...rest, id });
                     }}
                   >
+                    <span className="flex w-9 shrink-0 flex-col items-center leading-tight" aria-hidden>
+                      {a.date ? (
+                        <>
+                          <span className="text-muted-foreground text-xs">{dayLabel(a.date, { month: 'short' })}</span>
+                          <span className="tabular text-md font-semibold">{dayLabel(a.date, { day: 'numeric' })}</span>
+                        </>
+                      ) : (
+                        <span className="text-muted-foreground text-center text-xs">No date</span>
+                      )}
+                    </span>
                     <span className="flex min-w-0 flex-1 flex-col">
                       <span className="truncate text-base font-medium">{a.title}</span>
                       <span className="text-muted-foreground truncate text-sm">
@@ -473,20 +483,16 @@ function WeekGrid({
             <div
               key={d}
               className={cn(
-                'bg-surface flex flex-col items-center border-b border-l py-1.5',
-                today && 'bg-primary-subtle',
+                'bg-surface flex items-center justify-between gap-1 border-b border-l px-2 py-2 text-sm',
+                today && 'bg-primary-subtle text-primary-text',
               )}
+              aria-current={today ? 'date' : undefined}
             >
-              <span className={cn('text-xs', today ? 'text-primary-text font-semibold' : 'text-muted-foreground')}>
+              <span className={cn('flex items-center gap-1.5', today ? 'font-semibold' : 'text-muted-foreground')}>
+                {today && <span className="bg-primary size-1.5 rounded-full" aria-hidden />}
                 {dayLabel(d, { weekday: 'short' })}
               </span>
-              <span
-                className={cn(
-                  'tabular flex size-7 items-center justify-center rounded-full text-base',
-                  today && 'bg-primary text-primary-foreground font-semibold',
-                )}
-                aria-current={today ? 'date' : undefined}
-              >
+              <span className={cn('tabular', today ? 'font-semibold' : 'text-muted-foreground')}>
                 {dayLabel(d, { day: 'numeric' })}
               </span>
             </div>
@@ -537,20 +543,25 @@ function WeekGrid({
                   onClick={() => onOpen(s)}
                   title={`${s.title}, ${clock(s.startMinutes)}, ${ACTIVITY_LABEL[s.activity]}, ${courseName(s.courseId)}`}
                   className={cn(
-                    'bg-card absolute inset-x-1.5 overflow-hidden rounded-md border px-1.5 py-1 text-left shadow-raised outline-none hover:border-border-strong focus-visible:ring-2 focus-visible:ring-ring',
+                    'bg-card absolute inset-x-1 overflow-hidden rounded-md border border-l-2 border-l-border-strong px-2 py-1 text-left shadow-raised outline-none hover:border-border-strong focus-visible:ring-2 focus-visible:ring-ring',
                     s.status === 'completed' && 'opacity-70',
                     s.status === 'skipped' && 'border-dashed opacity-60',
                   )}
                   style={{
                     top: y(s.startMinutes) + 1,
-                    height: Math.max(26, y(s.startMinutes + s.durationMinutes) - y(s.startMinutes) - 2),
+                    height: Math.max(34, y(s.startMinutes + s.durationMinutes) - y(s.startMinutes) - 2),
                   }}
                 >
-                  <span className={cn('block truncate text-xs font-medium', s.status === 'skipped' && 'line-through')}>
+                  <span
+                    className={cn(
+                      'line-clamp-2 text-xs leading-snug font-medium break-words',
+                      s.status === 'skipped' && 'line-through',
+                    )}
+                  >
                     {s.title}
                   </span>
-                  <span className="text-muted-foreground block truncate text-[11px]">
-                    {clock(s.startMinutes)} · {ACTIVITY_LABEL[s.activity]} · <bdi>{courseName(s.courseId)}</bdi>
+                  <span className="text-muted-foreground tabular block truncate text-xs">
+                    {clock(s.startMinutes)} · {ACTIVITY_LABEL[s.activity]}
                   </span>
                 </button>
               ))}
