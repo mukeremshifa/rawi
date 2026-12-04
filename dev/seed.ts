@@ -11,7 +11,8 @@
  * - Statistical inference, with no syllabus: worked examples with numbers, a formula and steps.
  * - Minds, machines and meaning: only a syllabus, so its topics come from the syllabus.
  *
- * Topics, facts and questions are not seeded. Rawi reads the materials the first time a course
+ * Two dated assessments and a few planned study sessions give the planner and reminders something
+ * to show. Topics, facts and questions are not seeded. Rawi reads the materials the first time a course
  * page opens, as it would for any upload. Running the seed again adds nothing that exists.
  */
 import { readFileSync } from 'node:fs';
@@ -23,6 +24,9 @@ import * as s from '../src/server/db/schema';
 import { bootstrap, createCourse } from '../src/server/services/workspace';
 import { createMaterial, publishVersion } from '../src/server/services/materials';
 import { enqueueJob } from '../src/server/services/outline/queue';
+import { ensurePlanner, saveAssessment, saveSession } from '../src/server/services/planning';
+import { assessmentWrite, scheduleWrite } from '../src/shared/contracts/planner';
+import { addDays } from '../src/shared/domain/planner';
 import { createCourseInput } from '../src/shared/contracts/workspace';
 import { createMaterialInput } from '../src/shared/contracts/materials';
 import { SEED_COURSE } from './fixtures/topics';
@@ -220,6 +224,97 @@ try {
     [readFileSync('dev/fixtures/syllabus.md', 'utf8')],
     'syllabus',
   );
+
+  // Dated work for the planner and reminders: two assessments and study planned over the next
+  // few days, dated from the day the seed first runs. A second run leaves them where they are.
+  async function planned<T>(
+    table: typeof s.assessments | typeof s.plannedSessions,
+    key: string,
+    save: (revision: number) => Promise<T>,
+  ) {
+    const [existing] = await db
+      .select({ id: table.id })
+      .from(table)
+      .where(and(eq(table.workspaceId, wid), eq(table.id, id(key))));
+    if (existing) return;
+    const planner = await transaction(db, tx => ensurePlanner(tx, wid));
+    await save(planner.revision);
+    made.push(key);
+  }
+  const day = (n: number) => addDays(new Date().toISOString().slice(0, 10), n);
+  await planned(s.assessments, 'plan:stats-quiz', revision =>
+    saveAssessment(
+      db,
+      wid,
+      stats,
+      assessmentWrite.parse({
+        operationId: id('plan:stats-quiz:op'),
+        expectedRevision: revision,
+        id: id('plan:stats-quiz'),
+        assessment: { title: 'Quiz on confidence intervals', type: 'quiz', date: day(3), topicIds: [] },
+      }),
+    ),
+  );
+  await planned(s.assessments, 'plan:atlantic-essay', revision =>
+    saveAssessment(
+      db,
+      wid,
+      atlantic,
+      assessmentWrite.parse({
+        operationId: id('plan:atlantic-essay:op'),
+        expectedRevision: revision,
+        id: id('plan:atlantic-essay'),
+        assessment: { title: 'Essay on the Columbian exchange', type: 'essay', date: day(12), topicIds: [] },
+      }),
+    ),
+  );
+  const sessions = [
+    {
+      key: 'plan:read-encomienda',
+      courseId: atlantic,
+      date: day(0),
+      start: 18 * 60,
+      title: 'Read on the encomienda',
+      activity: 'read',
+    },
+    {
+      key: 'plan:practise-intervals',
+      courseId: stats,
+      date: day(1),
+      start: 14 * 60,
+      title: 'Practise confidence intervals',
+      activity: 'practice',
+    },
+    {
+      key: 'plan:tutor-exchange',
+      courseId: atlantic,
+      date: day(2),
+      start: 10 * 60,
+      title: 'Tutor session on the exchange',
+      activity: 'tutor',
+    },
+  ] as const;
+  for (const x of sessions)
+    await planned(s.plannedSessions, x.key, revision =>
+      saveSession(
+        db,
+        wid,
+        scheduleWrite.parse({
+          operationId: id(`${x.key}:op`),
+          expectedRevision: revision,
+          id: id(x.key),
+          session: {
+            courseId: x.courseId,
+            date: x.date,
+            startMinutes: x.start,
+            durationMinutes: 45,
+            title: x.title,
+            activity: x.activity,
+            topicIds: [],
+          },
+        }),
+      ),
+    );
 
   console.log(JSON.stringify({ version: VERSION, workspaceId: wid, added: made, courses: { atlantic, stats, minds } }));
 } catch (error) {
