@@ -47,6 +47,7 @@ import { QueueRow, useUploadQueue } from '@/features/materials/queue';
 import { ACCEPT, UPLOAD_HINT, checkFile, hashFile } from '@/features/materials/upload';
 import { useAccount } from '@/lib/account';
 import { errorMessage, request } from '@/lib/api';
+import { cn } from '@/lib/utils';
 import { useApi, useApiPages, useSave } from '@/lib/data';
 import { useUnsentGuard } from '@/lib/hooks';
 import { keys, pathKey } from '@/lib/query';
@@ -244,8 +245,8 @@ export function MaterialReader() {
   // The syllabus is a source for the outline, not something to practise or be tutored on.
   const teaching = row.kind !== 'syllabus';
   return (
-    <article className="px-4 pt-8 pb-24 sm:px-gutter">
-      <header className="ui-reading mx-auto flex flex-col gap-3">
+    <article className="mx-auto w-full max-w-5xl px-4 pt-8 pb-24 sm:px-gutter">
+      <header className="flex flex-col gap-3 border-b pb-gutter">
         <div className="text-muted-foreground flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
           <span>{MATERIAL_KIND_LABEL[row.kind]}</span>
           {v && (
@@ -259,34 +260,36 @@ export function MaterialReader() {
           {versionId && versionId !== row.currentVersionId && <Badge variant="warning">Earlier version</Badge>}
           {row.archived && <Badge>Archived</Badge>}
         </div>
-        <h1 className="font-serif text-2xl leading-tight font-medium tracking-tight text-balance sm:text-[2.25rem] sm:leading-[1.15]">
-          {row.title}
-        </h1>
-        {row.attribution && (
-          <p className="text-muted-foreground font-serif text-md">
-            <InlineText text={row.attribution} />
-          </p>
-        )}
-        <div className="flex flex-wrap items-center gap-tight pt-1">
-          {teaching && (
-            <Button asChild variant="secondary" size="sm">
-              <Link to={`/course/${row.courseId}/practice?materialId=${materialId}${v ? `&versionId=${v.id}` : ''}`}>
-                <ClipboardListIcon />
-                Practise
-              </Link>
-            </Button>
-          )}
-          <Button variant="ghost" size="sm" onClick={() => setPanel('versions')}>
-            <PanelRightIcon />
-            Details
-          </Button>
-          {v?.sourceObjectId && (
-            <Hint label="Download original">
-              <Button variant="ghost" size="icon-sm" aria-label="Download original" onClick={() => void download()}>
-                <DownloadIcon />
+        <div className="flex flex-wrap items-start justify-between gap-x-base gap-y-snug">
+          <div className="flex min-w-0 flex-col gap-1.5">
+            <h1 className="font-serif text-2xl leading-tight font-semibold tracking-tight text-balance">{row.title}</h1>
+            {row.attribution && (
+              <p className="text-muted-foreground text-base">
+                <InlineText text={row.attribution} />
+              </p>
+            )}
+          </div>
+          <div className="flex flex-wrap items-center gap-tight">
+            {teaching && (
+              <Button asChild variant="secondary" size="sm">
+                <Link to={`/course/${row.courseId}/practice?materialId=${materialId}${v ? `&versionId=${v.id}` : ''}`}>
+                  <ClipboardListIcon />
+                  Practise
+                </Link>
               </Button>
-            </Hint>
-          )}
+            )}
+            <Button variant="ghost" size="sm" onClick={() => setPanel('versions')}>
+              <PanelRightIcon />
+              Details
+            </Button>
+            {v?.sourceObjectId && (
+              <Hint label="Download original">
+                <Button variant="ghost" size="icon-sm" aria-label="Download original" onClick={() => void download()}>
+                  <DownloadIcon />
+                </Button>
+              </Hint>
+            )}
+          </div>
         </div>
         {versionId && versionId !== row.currentVersionId && (
           <Notice
@@ -300,7 +303,7 @@ export function MaterialReader() {
           </Notice>
         )}
         {contents.length >= 3 && (
-          <details className="text-base">
+          <details className="text-base lg:hidden">
             <summary className="text-muted-foreground cursor-pointer text-sm font-medium">Contents</summary>
             <ol className="mt-2 flex flex-col gap-1 border-l pl-3">
               {contents.map(
@@ -318,81 +321,108 @@ export function MaterialReader() {
         )}
       </header>
 
-      <div className="ui-reading mx-auto mt-section flex flex-col gap-gutter">
-        {version.isPending && selected && <LoadingState lines={8} label="Loading text" />}
-        {version.error && <ErrorState error={version.error} onRetry={() => void version.refetch()} />}
-        {!selected && <Notice>This material has no saved version yet.</Notice>}
-        {(v?.status === 'pending' || v?.status === 'processing') && (
-          <Notice action={originalButton}>
-            <span className="inline-flex items-center gap-2">
-              <span className="bg-primary size-2 animate-pulse rounded-full" aria-hidden />
-              Converting this document. It appears here when it is ready, and you can leave this page meanwhile.
-            </span>
-          </Notice>
-        )}
-        {v?.status === 'failed' && (
-          <Notice
-            action={
-              <span className="flex gap-tight">
-                {v.retryable && (
-                  <Button size="sm" loading={retry.busy} onClick={reconvert}>
-                    <RotateCwIcon />
-                    Try again
-                  </Button>
+      <div className="mt-section grid gap-section lg:grid-cols-[12rem_minmax(0,1fr)]">
+        <aside className="hidden lg:block">
+          {contents.length >= 3 && (
+            <nav aria-label="Contents" className="sticky top-6 flex flex-col gap-tight text-sm">
+              <span className="text-muted-foreground font-medium">Contents</span>
+              <ol className="flex flex-col border-l">
+                {contents.map(
+                  h =>
+                    h.type === 'heading' && (
+                      <li key={h.id}>
+                        <a
+                          className={cn(
+                            'text-muted-foreground hover:text-foreground hover:border-border-strong -ml-px block border-l border-transparent py-1 pl-3',
+                            h.content.level === 2 && 'pl-5',
+                          )}
+                          href={`#block-${h.id}`}
+                        >
+                          {spansText(h.content.spans)}
+                        </a>
+                      </li>
+                    ),
                 )}
-                {originalButton}
+              </ol>
+            </nav>
+          )}
+        </aside>
+        <div className="ui-reading flex min-w-0 flex-col gap-gutter">
+          {version.isPending && selected && <LoadingState lines={8} label="Loading text" />}
+          {version.error && <ErrorState error={version.error} onRetry={() => void version.refetch()} />}
+          {!selected && <Notice>This material has no saved version yet.</Notice>}
+          {(v?.status === 'pending' || v?.status === 'processing') && (
+            <Notice action={originalButton}>
+              <span className="inline-flex items-center gap-2">
+                <span className="bg-primary size-2 animate-pulse rounded-full" aria-hidden />
+                Converting this document. It appears here when it is ready, and you can leave this page meanwhile.
               </span>
-            }
-          >
-            {v.failure ?? 'This document could not be converted.'}
-            {retry.error && <span className="text-danger-text block">{retry.error}</span>}
-          </Notice>
-        )}
-        {v?.status === 'partial' && (
-          <Notice action={originalButton}>
-            {pagesText
-              ? `Some content could not be converted, from ${pagesText}.`
-              : 'Part of this document could not be converted.'}{' '}
-            The rest is below. The original has everything.
-          </Notice>
-        )}
-        {usable && warningLine(v) && (
-          <p className="text-muted-foreground text-sm">{warningLine(v)} The original has everything.</p>
-        )}
-        {usable && pages.isPending && <LoadingState lines={8} label="Loading text" />}
-        {pages.error && <ErrorState error={pages.error} onRetry={() => void pages.refetch()} />}
-        {usable && !pages.isPending && !blocks.length && <Notice>No readable text was found in this version.</Notice>}
-        {v && blocks.length > 0 && (
-          <DocumentBlocks
-            blocks={blocks}
-            pagination={v.pagination}
-            assetUrl={assetPath(materialId, v.id)}
-            highlight={highlight}
-            aside={block => (
-              <div className="absolute top-0 -right-1 opacity-100 transition-opacity sm:-right-11 sm:opacity-0 sm:group-focus-within:opacity-100 sm:group-hover:opacity-100">
-                <BlockActions
-                  tutor={
-                    teaching
-                      ? `/course/${row.courseId}/tutor?materialId=${materialId}&versionId=${v.id}&blockIds=${sectionBlocks(blocks, block).join(',')}`
-                      : null
-                  }
-                  link={blockPath(materialId, v.id, block.id)}
-                  section={block.type === 'heading'}
-                />
-              </div>
-            )}
-          />
-        )}
-        {usable && blocks.length > 0 && !pages.hasNextPage && (
-          <footer className="text-muted-foreground flex flex-col gap-1 border-t pt-gutter text-sm">
-            <span>End of {row.title}.</span>
-            {row.attribution && (
-              <span className="font-serif">
-                <InlineText text={row.attribution} />
-              </span>
-            )}
-          </footer>
-        )}
+            </Notice>
+          )}
+          {v?.status === 'failed' && (
+            <Notice
+              action={
+                <span className="flex gap-tight">
+                  {v.retryable && (
+                    <Button size="sm" loading={retry.busy} onClick={reconvert}>
+                      <RotateCwIcon />
+                      Try again
+                    </Button>
+                  )}
+                  {originalButton}
+                </span>
+              }
+            >
+              {v.failure ?? 'This document could not be converted.'}
+              {retry.error && <span className="text-danger-text block">{retry.error}</span>}
+            </Notice>
+          )}
+          {v?.status === 'partial' && (
+            <Notice action={originalButton}>
+              {pagesText
+                ? `Some content could not be converted, from ${pagesText}.`
+                : 'Part of this document could not be converted.'}{' '}
+              The rest is below. The original has everything.
+            </Notice>
+          )}
+          {usable && warningLine(v) && (
+            <p className="text-muted-foreground text-sm">{warningLine(v)} The original has everything.</p>
+          )}
+          {usable && pages.isPending && <LoadingState lines={8} label="Loading text" />}
+          {pages.error && <ErrorState error={pages.error} onRetry={() => void pages.refetch()} />}
+          {usable && !pages.isPending && !blocks.length && <Notice>No readable text was found in this version.</Notice>}
+          {v && blocks.length > 0 && (
+            <DocumentBlocks
+              blocks={blocks}
+              pagination={v.pagination}
+              assetUrl={assetPath(materialId, v.id)}
+              highlight={highlight}
+              aside={block => (
+                <div className="absolute top-0 -right-1 opacity-100 transition-opacity sm:-right-11 sm:opacity-0 sm:group-focus-within:opacity-100 sm:group-hover:opacity-100">
+                  <BlockActions
+                    tutor={
+                      teaching
+                        ? `/course/${row.courseId}/tutor?materialId=${materialId}&versionId=${v.id}&blockIds=${sectionBlocks(blocks, block).join(',')}`
+                        : null
+                    }
+                    link={blockPath(materialId, v.id, block.id)}
+                    section={block.type === 'heading'}
+                  />
+                </div>
+              )}
+            />
+          )}
+          {usable && blocks.length > 0 && !pages.hasNextPage && (
+            <footer className="text-muted-foreground flex flex-col gap-1 border-t pt-gutter text-sm">
+              <span>End of {row.title}.</span>
+              {row.attribution && (
+                <span className="font-serif">
+                  <InlineText text={row.attribution} />
+                </span>
+              )}
+            </footer>
+          )}
+        </div>
       </div>
 
       <MaterialSheet
