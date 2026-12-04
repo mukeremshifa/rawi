@@ -18,7 +18,7 @@ const CommandMenu = lazy(() => import('@/app/CommandMenu').then(m => ({ default:
 
 const SECTION: Record<string, string> = {
   syllabus: 'Syllabus',
-  settings: 'Syllabus',
+  settings: 'Course settings',
   materials: 'Materials',
   practice: 'Practice',
   exams: 'Exams',
