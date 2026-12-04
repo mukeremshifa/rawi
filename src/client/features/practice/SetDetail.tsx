@@ -81,8 +81,12 @@ export function PracticeSet() {
   return (
     <Page width="narrow">
       <PageHeader
-        title={set.name}
-        description={`${items.length} questions · ${set.feedback === 'immediate' ? 'Feedback after each answer' : 'Feedback at the end'}${set.hintsAllowed ? ' · Hints allowed' : ''}`}
+        title={
+          <span className="flex flex-col gap-1">
+            <span className="text-muted-foreground text-sm font-normal tracking-normal">Saved set</span>
+            {set.name}
+          </span>
+        }
         actions={
           <>
             {set.archived && <Badge>Archived</Badge>}
@@ -136,6 +140,15 @@ export function PracticeSet() {
           </>
         }
       />
+      <p className="text-muted-foreground -mt-gutter border-y py-snug text-sm">
+        {[
+          `${items.length} ${items.length === 1 ? 'question' : 'questions'}`,
+          set.feedback === 'immediate' ? 'Feedback after each answer' : 'Feedback at the end',
+          set.hintsAllowed ? 'Hints allowed' : '',
+        ]
+          .filter(Boolean)
+          .join(' · ')}
+      </p>
       {start.error && <FieldError>{start.error}</FieldError>}
       {edit.error && !renaming && (
         <ErrorState
@@ -152,18 +165,26 @@ export function PracticeSet() {
           retryLabel={edit.conflict ? 'Reload' : 'Try again'}
         />
       )}
-      <Section title="Questions">
+      <Section
+        title={
+          <>
+            Questions <span className="text-muted-foreground tabular ml-1 text-sm font-normal">{items.length}</span>
+          </>
+        }
+      >
         <ol className="divide-y border-y">
           {items.map((item, i) => (
-            <li key={item.id} className="flex gap-snug py-3">
-              <span className="text-muted-foreground tabular w-6 shrink-0 text-right text-sm">{i + 1}</span>
-              <div className="flex min-w-0 flex-col gap-1">
-                <p className="text-base">{item.question.prompt}</p>
+            <li key={item.id} className="flex items-start gap-base py-3">
+              <span className="text-muted-foreground tabular w-5 shrink-0 pt-0.5 text-sm">{i + 1}</span>
+              <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+                <p className="font-serif text-md">{item.question.prompt}</p>
                 <p className="text-muted-foreground text-sm">
-                  {item.question.topicLabel} · {FORMAT_LABEL[item.question.format]} ·{' '}
-                  {DIFFICULTY_LABEL[item.question.difficulty]}
+                  {item.question.topicLabel} · {DIFFICULTY_LABEL[item.question.difficulty]}
                 </p>
               </div>
+              <span className="text-muted-foreground shrink-0 pt-0.5 text-sm">
+                {FORMAT_LABEL[item.question.format]}
+              </span>
             </li>
           ))}
         </ol>

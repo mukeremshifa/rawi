@@ -319,55 +319,55 @@ export function Run() {
   return (
     <div className="flex min-h-full flex-col">
       <header className="bg-background/95 sticky top-0 z-20 border-b backdrop-blur">
-        <div className="mx-auto flex h-12 max-w-3xl items-center gap-snug px-3 sm:px-4">
-          <Hint label="Exit">
-            <Button
-              asChild
-              variant="ghost"
-              size="icon"
-              aria-label={topicBack ? 'Exit to the topic' : 'Exit to practice'}
-            >
-              <Link to={exitTo}>
+        <div className="grid h-14 grid-cols-[1fr_auto_1fr] items-center gap-snug px-3 sm:px-gutter">
+          <div className="flex min-w-0 items-center">
+            <Button asChild variant="ghost" size="sm" className="text-muted-foreground">
+              <Link to={exitTo} aria-label={topicBack ? 'Exit to the topic' : 'Exit to practice'}>
                 <XIcon />
+                <span className="hidden sm:inline">{topicBack ? 'Exit to the topic' : 'Exit to practice'}</span>
               </Link>
             </Button>
-          </Hint>
-          <span className="min-w-0 flex-1 truncate text-sm font-medium">
-            {r.flashcardReview ? 'Second pass' : r.title}
-          </span>
-          <SaveIndicator
-            status={save.status}
-            dirty={dirty}
-            error={save.conflict ? 'Saved elsewhere.' : save.error}
-            onRetry={
-              save.conflict
-                ? undefined
-                : () => {
-                    if (pending.current) send(pending.current);
-                  }
-            }
-            className="hidden sm:inline-flex"
-          />
-          {exam && (
-            <span
-              className={cn(
-                'tabular rounded-md border px-2 py-0.5 text-sm',
-                remaining !== null && remaining < 5 * 60_000
-                  ? 'text-danger-text border-danger/40 font-medium'
-                  : 'text-muted-foreground',
-              )}
-              aria-label="Time remaining"
-            >
-              {remaining === null ? 'Untimed' : formatClock(remaining)}
+          </div>
+          <div className="flex min-w-0 flex-col items-center text-center">
+            <span className="max-w-[40vw] truncate text-sm font-medium">
+              {r.flashcardReview ? 'Second pass' : r.title}
             </span>
-          )}
-          <span className="text-muted-foreground tabular text-sm whitespace-nowrap">
-            {r.position + 1} of {r.items.length}
-          </span>
+            <span className="text-muted-foreground tabular text-xs whitespace-nowrap">
+              Question {r.position + 1} of {r.items.length}
+            </span>
+          </div>
+          <div className="flex min-w-0 items-center justify-end gap-snug">
+            <SaveIndicator
+              status={save.status}
+              dirty={dirty}
+              error={save.conflict ? 'Saved elsewhere.' : save.error}
+              onRetry={
+                save.conflict
+                  ? undefined
+                  : () => {
+                      if (pending.current) send(pending.current);
+                    }
+              }
+              className="hidden sm:inline-flex"
+            />
+            {exam && (
+              <span
+                className={cn(
+                  'tabular rounded-md border px-2 py-0.5 text-sm',
+                  remaining !== null && remaining < 5 * 60_000
+                    ? 'text-danger-text border-danger/40 font-medium'
+                    : 'text-muted-foreground',
+                )}
+                aria-label="Time remaining"
+              >
+                {remaining === null ? 'Untimed' : formatClock(remaining)}
+              </span>
+            )}
+          </div>
         </div>
         <Progress
           value={((r.position + 1) / r.items.length) * 100}
-          className="h-0.5 rounded-none"
+          className="h-1 rounded-none"
           aria-label="Progress through questions"
         />
       </header>

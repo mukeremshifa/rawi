@@ -1,7 +1,16 @@
 import { useState } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { toast } from 'sonner';
-import { ArchiveIcon, ArchiveRestoreIcon, CopyIcon, PencilIcon, PlayIcon, PlusIcon, Trash2Icon } from 'lucide-react';
+import {
+  ArchiveIcon,
+  ArchiveRestoreIcon,
+  CopyIcon,
+  InfoIcon,
+  PencilIcon,
+  PlayIcon,
+  PlusIcon,
+  Trash2Icon,
+} from 'lucide-react';
 import type { z } from 'zod';
 import { createExamInput, type SavedExam } from '@shared/contracts/exams';
 import { formats, type LearningRun } from '@shared/contracts/learning';
@@ -10,7 +19,14 @@ import type { Material } from '@shared/contracts/materials';
 import type { QuestionFormat } from '@shared/domain/types';
 import type { PlannerView } from '../../../server/api-types';
 
-import { BOOK_LABEL, FORMAT_LABEL, NAVIGATION_LABEL, TIMING_LABEL } from '@/components/domain';
+import {
+  ASSESSMENT_LABEL,
+  BOOK_LABEL,
+  DueLabel,
+  FORMAT_LABEL,
+  NAVIGATION_LABEL,
+  TIMING_LABEL,
+} from '@/components/domain';
 import { Page, PageHeader } from '@/components/layout';
 import { EmptyState, ErrorState } from '@/components/states';
 import { Button } from '@/components/ui/button';
@@ -73,6 +89,11 @@ export function Exams() {
   const planned = params.get('plannedSessionId');
   const [status, setStatus] = useState<'false' | 'true'>('false');
   const library = useApiPages<SavedExam, 'exams'>(`/v1/courses/${id}/exams?limit=100`, 'exams');
+  const planner = useApi<PlannerView>('/v1/planner');
+  const today = planner.data?.today ?? '';
+  const nextAssessment = planner.data?.assessments
+    .filter(a => a.courseId === id && a.date && a.date >= today)
+    .sort((a, b) => a.date!.localeCompare(b.date!))[0];
   const save = useSave();
   const [editing, setEditing] = useState<Config | null>(null);
   const [renaming, setRenaming] = useState<SavedExam | null>(null);
@@ -138,6 +159,16 @@ export function Exams() {
           </Button>
         }
       />
+      {nextAssessment && (
+        <div className="-mt-gutter flex flex-col gap-0.5 border-y py-snug">
+          <span className="text-muted-foreground text-sm">Next assessment</span>
+          <span className="flex flex-wrap items-baseline gap-x-tight">
+            <span className="text-base font-medium">{nextAssessment.title}</span>
+            <DueLabel date={nextAssessment.date!} />
+          </span>
+          <span className="text-muted-foreground text-sm">{ASSESSMENT_LABEL[nextAssessment.type]}</span>
+        </div>
+      )}
       <div className="flex flex-col gap-snug">
         <SegmentedControl
           aria-label="Rehearsal status"
@@ -239,6 +270,12 @@ export function Exams() {
           >
             Load more
           </Button>
+        )}
+        {rows.length > 0 && (
+          <p className="text-muted-foreground flex items-start gap-tight pt-tight text-sm">
+            <InfoIcon className="mt-0.5 size-3.5 shrink-0" aria-hidden />
+            During a rehearsal the timer runs, answers save as you go, and nothing is marked until you submit.
+          </p>
         )}
       </div>
       {editing && <RehearsalSheet courseId={id} initial={editing} onClose={() => setEditing(null)} />}
