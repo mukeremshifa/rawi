@@ -9,6 +9,14 @@ import { Prose } from '@/components/Prose';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 
+/** The explanation card's edge says the outcome, the one place colour appears. */
+const EDGE = {
+  correct: 'border-l-success',
+  partial: 'border-l-warning',
+  incorrect: 'border-l-danger',
+  skipped: 'border-l-border-strong',
+} as const;
+
 /**
  * What the learner sees once a question is marked: the outcome, their answer against the key, then
  * the explanation and its source. Flashcards and self-checks say that the student marked them.
@@ -43,8 +51,13 @@ export function QuestionFeedback({
         )}
       </div>
       <AnswerReview question={question} response={attempt.response} answerShown={answerShown} />
-      <section className="flex flex-col gap-1.5 border-t pt-gutter">
-        <h3 className="text-base font-semibold">Explanation</h3>
+      <section
+        className={cn(
+          'bg-card flex flex-col gap-1.5 rounded-lg border border-l-[3px] px-base py-snug shadow-raised',
+          EDGE[attempt.outcome],
+        )}
+      >
+        <h3 className="text-muted-foreground text-sm font-medium">Explanation</h3>
         <Prose text={question.explanation} className="font-serif" />
         {question.source && <SourceLink source={question.source} className="mt-1" />}
       </section>

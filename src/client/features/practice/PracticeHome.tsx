@@ -6,7 +6,7 @@ import type { OutlineView, ScopeSummary, ScopeView } from '@shared/contracts/out
 import type { ActivityType } from '@shared/domain/types';
 import { ACTIVITY_FORMATS } from '@shared/domain/question-selection';
 
-import { formatDate, formatRelative } from '@/components/domain';
+import { formatDate, formatRelativeInline } from '@/components/domain';
 import { Page, PageHeader, Section } from '@/components/layout';
 import { EmptyState, ErrorState, Notice } from '@/components/states';
 import { Button } from '@/components/ui/button';
@@ -133,29 +133,36 @@ export function Practice() {
   };
   return (
     <Page>
-      <PageHeader title="Practice" />
+      <PageHeader title="Practice" description="Questions from your own bank, unseen ones first." />
       {runs.items && runs.items.length > 0 && (
         <Section title="Continue">
-          <List>
+          <ul className="bg-card divide-y rounded-lg border shadow-raised">
             {runs.items.map(r => (
-              <ListRow
-                key={r.id}
-                to={`/runs/${r.id}`}
-                title={r.title}
-                meta={`Started ${formatRelative(r.startedAt)}`}
-                trailing={<ArrowRightIcon className="size-4" aria-hidden />}
-              />
+              <li key={r.id} className="flex items-center gap-base px-base py-snug">
+                <span className="flex min-w-0 flex-1 flex-col">
+                  <Link to={`/runs/${r.id}`} className="truncate text-base font-medium hover:underline">
+                    {r.title}
+                  </Link>
+                  <span className="text-muted-foreground text-sm">Started {formatRelativeInline(r.startedAt)}</span>
+                </span>
+                <Button asChild variant="secondary" className="shrink-0">
+                  <Link to={`/runs/${r.id}`}>
+                    Continue
+                    <ArrowRightIcon />
+                  </Link>
+                </Button>
+              </li>
             ))}
-          </List>
+          </ul>
         </Section>
       )}
       <section
         aria-labelledby="practise"
-        className="bg-card flex flex-col gap-base rounded-lg border p-5 shadow-raised"
+        className="bg-card flex flex-col gap-base rounded-xl border p-gutter shadow-raised"
       >
         <div>
           <h2 id="practise" className="text-md font-semibold">
-            Practise
+            Practise now
           </h2>
           <p className="text-muted-foreground text-base">
             Questions you have not seen come first. Ones you missed come back a day later.
@@ -165,56 +172,59 @@ export function Practice() {
           <ErrorState error={outline.error} onRetry={() => void outline.refetch()} />
         ) : (
           <fieldset disabled={starting} className="flex flex-col gap-base">
-            <Field label="What to practise" className="max-w-md">
-              <Combobox
-                value={scope}
-                onValueChange={v => {
-                  pendingStart.current = null;
-                  setScope(v);
-                }}
-                options={options}
-                placeholder="Choose a scope"
-              />
-            </Field>
-            <FieldSet legend="Kinds of question">
-              {ACTIVITIES.map(a => (
-                <CheckboxRow
-                  key={a.value}
-                  label={a.label}
-                  description={a.description}
-                  checked={activities.includes(a.value)}
-                  onCheckedChange={c => toggle(a.value, c === true)}
+            <div className="flex flex-wrap items-start gap-snug">
+              <Field label="What to practise" className="min-w-60 flex-1">
+                <Combobox
+                  value={scope}
+                  onValueChange={v => {
+                    pendingStart.current = null;
+                    setScope(v);
+                  }}
+                  options={options}
+                  placeholder="Choose a scope"
                 />
-              ))}
+              </Field>
+              <Field label="Questions" description="Between 1 and 30." className="w-40">
+                <NumberField
+                  value={count}
+                  onValueChange={n => {
+                    pendingStart.current = null;
+                    setCount(n);
+                  }}
+                  min={1}
+                  max={30}
+                />
+              </Field>
+              <div className="flex flex-col gap-1.5 self-start pt-6">
+                <Button
+                  loading={starting}
+                  disabled={!activities.length || !count || outline.isPending}
+                  onClick={() => void start()}
+                >
+                  <PlayIcon />
+                  {error ? 'Retry' : 'Start'}
+                </Button>
+              </div>
+            </div>
+            <FieldSet legend="Kinds of question">
+              <div className="grid gap-x-gutter sm:grid-cols-3">
+                {ACTIVITIES.map(a => (
+                  <CheckboxRow
+                    key={a.value}
+                    label={a.label}
+                    description={a.description}
+                    checked={activities.includes(a.value)}
+                    onCheckedChange={c => toggle(a.value, c === true)}
+                  />
+                ))}
+              </div>
             </FieldSet>
-            <Field label="Questions" description="Between 1 and 30." className="w-40">
-              <NumberField
-                value={count}
-                onValueChange={n => {
-                  pendingStart.current = null;
-                  setCount(n);
-                }}
-                min={1}
-                max={30}
-              />
-            </Field>
           </fieldset>
         )}
         {writes && status.data && !status.data.available && (
           <Notice>{status.data.reason} Questions built straight from your material are still available.</Notice>
         )}
-        <div className="flex flex-wrap items-center gap-snug">
-          <Button
-            size="lg"
-            loading={starting}
-            disabled={!activities.length || !count || outline.isPending}
-            onClick={() => void start()}
-          >
-            <PlayIcon />
-            {error ? 'Retry' : 'Start'}
-          </Button>
-          {error && <FieldError>{error}</FieldError>}
-        </div>
+        {error && <FieldError>{error}</FieldError>}
       </section>
       <Tabs defaultValue="history">
         <TabsList>
@@ -295,7 +305,7 @@ function History({ courseId }: { courseId: string }) {
         <TableHeader>
           <TableRow>
             <TableHead className="w-28">Date</TableHead>
-            <TableHead>Set</TableHead>
+            <TableHead>Practice</TableHead>
             <TableHead className="w-20 text-right">Score</TableHead>
           </TableRow>
         </TableHeader>
@@ -320,7 +330,7 @@ function History({ courseId }: { courseId: string }) {
                 {a.exam && <span className="text-muted-foreground text-sm">Exam rehearsal</span>}
               </TableCell>
               <TableCell className="tabular text-right">
-                {a.marksAvailable ? `${a.marksAwarded}/${a.marksAvailable}` : '—'}
+                {a.marksAvailable ? `${a.marksAwarded} of ${a.marksAvailable}` : '—'}
               </TableCell>
             </TableRow>
           ))}

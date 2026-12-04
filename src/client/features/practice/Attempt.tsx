@@ -3,7 +3,7 @@ import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { BookOpenIcon, MessageSquareIcon, RotateCcwIcon } from 'lucide-react';
 import type { LearningAttempt, LearningSet } from '@shared/contracts/learning';
 
-import { RATING_LABEL, Stat, formatDate } from '@/components/domain';
+import { RATING_LABEL, formatDate } from '@/components/domain';
 import { Page, PageHeader } from '@/components/layout';
 import { ErrorState, PageLoading } from '@/components/states';
 import { Button } from '@/components/ui/button';
@@ -75,55 +75,66 @@ export function AttemptReview() {
   return (
     <Page width="narrow">
       <PageHeader
-        display
-        title={a.title}
-        description={`${a.exam ? 'Exam rehearsal' : 'Practice'} · ${formatDate(a.completedAt)}${a.finish === 'expired' ? ' · Ended when time ran out' : ''}`}
-        actions={
-          missed.length > 0 || topicBack ? (
-            <>
-              {topicBack && (
-                <Button asChild variant={missed.length ? 'secondary' : 'primary'}>
-                  <Link to={topicBack}>Back to the topic</Link>
-                </Button>
-              )}
-              {missed.length > 0 && (
-                <Button loading={save.busy} onClick={practiseMissed}>
-                  <RotateCcwIcon />
-                  Practise the {missed.length} missed
-                </Button>
-              )}
-            </>
-          ) : undefined
+        title={
+          <span className="flex flex-col gap-1">
+            <span className="text-muted-foreground text-sm font-normal tracking-normal">
+              {a.exam ? 'Exam rehearsal' : 'Practice'} · {formatDate(a.completedAt)}
+              {a.finish === 'expired' ? ' · Ended when time ran out' : ''}
+            </span>
+            {a.title}
+          </span>
         }
       />
+      <div className="-mt-gutter flex flex-wrap items-center justify-between gap-x-gutter gap-y-snug border-y py-base">
+        <div className="flex flex-wrap items-baseline gap-x-gutter gap-y-1">
+          <span className="flex items-baseline gap-tight">
+            <span className="tabular text-2xl font-semibold tracking-tight">
+              {a.marksAvailable ? `${a.marksAwarded} of ${a.marksAvailable}` : '—'}
+            </span>
+            <span className="text-muted-foreground text-base">marks</span>
+          </span>
+          <span className="text-muted-foreground tabular text-sm">
+            {a.questions.filter(q => q.result.outcome === 'correct').length} of {a.questions.length} correct
+          </span>
+          <span className="text-muted-foreground tabular text-sm">
+            {a.questions.filter(q => q.question.format === 'flashcard' || q.question.format === 'self-check').length}{' '}
+            marked by you
+          </span>
+        </div>
+        {(missed.length > 0 || topicBack) && (
+          <div className="flex flex-wrap items-center gap-tight">
+            {topicBack && (
+              <Button asChild variant={missed.length ? 'secondary' : 'primary'}>
+                <Link to={topicBack}>Back to the topic</Link>
+              </Button>
+            )}
+            {missed.length > 0 && (
+              <Button loading={save.busy} onClick={practiseMissed}>
+                <RotateCcwIcon />
+                Practise the {missed.length} missed
+              </Button>
+            )}
+          </div>
+        )}
+      </div>
       {save.error && <FieldError>{save.error}</FieldError>}
-      <div className="grid grid-cols-3 gap-gutter border-y py-gutter">
-        <Stat value={a.marksAvailable ? `${a.marksAwarded}/${a.marksAvailable}` : '—'} label="Marks" />
-        <Stat
-          value={a.questions.filter(q => q.result.outcome === 'correct').length}
-          label={`of ${a.questions.length} correct`}
-        />
-        <Stat
-          value={
-            a.questions.filter(q => q.question.format === 'flashcard' || q.question.format === 'self-check').length
-          }
-          label="Marked by you"
+      <div className="flex flex-wrap items-center justify-between gap-snug">
+        <span className="text-base font-medium">Show questions</span>
+        <SegmentedControl
+          aria-label="Show questions"
+          value={filter}
+          onValueChange={setFilter}
+          options={[
+            { value: 'all', label: `All ${a.questions.length}` },
+            { value: 'missed', label: `Missed ${missed.length}` },
+          ]}
         />
       </div>
-      <SegmentedControl
-        aria-label="Show questions"
-        value={filter}
-        onValueChange={setFilter}
-        options={[
-          { value: 'all', label: `All ${a.questions.length}` },
-          { value: 'missed', label: `Missed ${missed.length}` },
-        ]}
-      />
       <ol className="flex flex-col gap-section">
         {shown.map(({ question, result, n }) => (
           <li key={question.id} className="flex flex-col gap-base border-t pt-gutter">
-            <div className="flex gap-snug">
-              <span className="text-muted-foreground tabular pt-1 text-sm">{n + 1}</span>
+            <div className="flex flex-col gap-1.5">
+              <span className="text-muted-foreground tabular text-sm">Question {n + 1}</span>
               <h2 className="font-serif text-lg leading-snug">{question.prompt}</h2>
             </div>
             {a.flashcardReview?.firstRatings[question.id] && (
