@@ -32,17 +32,20 @@ export function ReminderList({
   onNavigate,
   limit,
   page,
+  dismissed,
 }: {
   onNavigate?: () => void;
   limit?: number;
   /** Rows under hairlines with Open, for the full page. */
   page?: boolean;
+  /** The reminders already dismissed, which can be opened but not changed. */
+  dismissed?: boolean;
 }) {
   const data = useApi<NotificationsView>('/v1/notifications', REMINDERS);
   const save = useSave();
   if (data.isPending) return <LoadingState lines={3} label="Loading reminders" />;
   if (data.error) return <ErrorState error={data.error} onRetry={() => void data.refetch()} />;
-  const rows = data.data.reminders.slice(0, limit);
+  const rows = (dismissed ? data.data.dismissed : data.data.reminders).slice(0, limit);
   const mark = (key: string, status: 'read' | 'dismissed') => {
     save.run<NotificationsView>(
       { path: '/v1/notifications', method: 'PATCH', body: { operationId: crypto.randomUUID(), key, status } },
@@ -55,7 +58,12 @@ export function ReminderList({
       },
     );
   };
-  if (!rows.length) return <p className="text-muted-foreground px-1 py-2 text-base">Nothing needs your attention.</p>;
+  if (!rows.length)
+    return (
+      <p className="text-muted-foreground px-1 py-2 text-base">
+        {dismissed ? 'Nothing dismissed.' : 'Nothing needs your attention.'}
+      </p>
+    );
   return (
     <div className="flex flex-col gap-1">
       {save.error && (
@@ -78,10 +86,7 @@ export function ReminderList({
               )}
             >
               <span
-                className={cn(
-                  'mt-2 size-1.5 shrink-0 rounded-full',
-                  r.status === 'read' ? 'bg-transparent' : 'bg-primary',
-                )}
+                className={cn('mt-2 size-1.5 shrink-0 rounded-full', r.status ? 'bg-transparent' : 'bg-primary')}
                 aria-hidden
               />
               <Icon className="text-muted-foreground mt-0.5 size-4 shrink-0" aria-hidden />
@@ -92,7 +97,7 @@ export function ReminderList({
                   <span aria-hidden>·</span>
                   <DueLabel date={r.date} />
                 </span>
-                {r.status !== 'read' && <span className="sr-only">Unread</span>}
+                {!r.status && <span className="sr-only">Unread</span>}
               </Link>
               <span
                 className={cn(
@@ -105,7 +110,7 @@ export function ReminderList({
                     <Link to={r.to}>Open</Link>
                   </Button>
                 )}
-                {r.status !== 'read' && (
+                {!r.status && (
                   <Hint label="Mark read">
                     <Button
                       variant="ghost"
@@ -118,17 +123,19 @@ export function ReminderList({
                     </Button>
                   </Hint>
                 )}
-                <Hint label="Dismiss">
-                  <Button
-                    variant="ghost"
-                    size="icon-sm"
-                    aria-label={`Dismiss ${r.title}`}
-                    disabled={save.busy}
-                    onClick={() => mark(r.key, 'dismissed')}
-                  >
-                    <XIcon />
-                  </Button>
-                </Hint>
+                {!dismissed && (
+                  <Hint label="Dismiss">
+                    <Button
+                      variant="ghost"
+                      size="icon-sm"
+                      aria-label={`Dismiss ${r.title}`}
+                      disabled={save.busy}
+                      onClick={() => mark(r.key, 'dismissed')}
+                    >
+                      <XIcon />
+                    </Button>
+                  </Hint>
+                )}
               </span>
             </li>
           );
@@ -138,11 +145,38 @@ export function ReminderList({
   );
 }
 
+/** Marks every unread reminder read in one request. Shown only while something is unread. */
+export function MarkAllRead() {
+  const data = useApi<NotificationsView>('/v1/notifications', REMINDERS);
+  const save = useSave();
+  if (!data.data?.reminders.some(r => !r.status)) return null;
+  return (
+    <Button
+      variant="ghost"
+      size="sm"
+      className="text-primary-text"
+      loading={save.busy}
+      onClick={() =>
+        save.run<NotificationsView>(
+          {
+            path: '/v1/notifications',
+            method: 'PATCH',
+            body: { operationId: crypto.randomUUID(), all: true, status: 'read' },
+          },
+          { id: 'reminders:all-read', onSuccess: value => data.setData(value), invalidate: [keys.notifications] },
+        )
+      }
+    >
+      Mark all read
+    </Button>
+  );
+}
+
 /** The header bell. Shows a dot while anything is unread. */
 export function RemindersButton() {
   const [open, setOpen] = useState(false);
   const data = useApi<NotificationsView>('/v1/notifications', REMINDERS);
-  const unread = data.data?.reminders.filter(r => r.status !== 'read').length ?? 0;
+  const unread = data.data?.reminders.filter(r => !r.status).length ?? 0;
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <Hint label="Reminders">
@@ -164,7 +198,10 @@ export function RemindersButton() {
         </PopoverTrigger>
       </Hint>
       <PopoverContent align="end" className="w-96 p-0">
-        <p className="border-b px-base py-snug text-base font-semibold">Reminders</p>
+        <div className="flex items-center justify-between gap-tight border-b py-1.5 pr-1.5 pl-base">
+          <p className="text-base font-semibold">Reminders</p>
+          <MarkAllRead />
+        </div>
         <div className="max-h-96 overflow-y-auto px-tight py-1">
           <ReminderList onNavigate={() => setOpen(false)} limit={8} />
         </div>

@@ -17,9 +17,18 @@ supportRoutes.get('/notifications', async c =>
 supportRoutes.patch('/notifications', async c => {
   const input = await jsonInput(
     c,
-    z.strictObject({ operationId: uuid, key: z.string().min(1).max(300), status: z.enum(['read', 'dismissed']) }),
+    z.union([
+      z.strictObject({ operationId: uuid, key: z.string().min(1).max(300), status: z.enum(['read', 'dismissed']) }),
+      z.strictObject({ operationId: uuid, all: z.literal(true), status: z.literal('read') }),
+    ]),
   );
   return c.json(
-    await support.markReminder(c.get('socket'), c.get('workspaceId'), input.operationId, input.key, input.status),
+    await support.markReminder(
+      c.get('socket'),
+      c.get('workspaceId'),
+      input.operationId,
+      'key' in input ? input.key : null,
+      input.status,
+    ),
   );
 });
