@@ -7,7 +7,6 @@ import {
   ArrowRightIcon,
   ArrowUpIcon,
   BookOpenIcon,
-  CheckCircleIcon,
   ListChecksIcon,
   MoreHorizontalIcon,
   PencilIcon,
@@ -20,9 +19,10 @@ import type { BlockPage } from '@shared/contracts/document';
 import type { NextMove, TutorDetail, TutorMessage, TutorSession } from '@shared/contracts/tutor';
 import type { LearningRun } from '@shared/contracts/learning';
 import type { AnswerValue } from '@shared/domain/types';
-import { STAGE_LABEL } from '@shared/domain/tutor';
+import { STAGE_LABEL, STAGE_ORDER } from '@shared/domain/tutor';
+import type { Material } from '@shared/contracts/materials';
 
-import { formatDueDate, formatRelative } from '@/components/domain';
+import { formatDueDate, formatRelative, formatRelativeInline } from '@/components/domain';
 import { Page, PageHeader, Toolbar } from '@/components/layout';
 import { EmptyState, ErrorState, LoadingState, Notice, PageLoading } from '@/components/states';
 import { Prose } from '@/components/Prose';
@@ -43,14 +43,12 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
-  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { Field, FieldError } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import { List, ListLoading, ListRow } from '@/components/ui/list';
 import { SegmentedControl } from '@/components/ui/segmented-control';
-import { Select } from '@/components/ui/select';
 import { Sheet, SheetBody, SheetContent, SheetHeader, SheetTitle } from '@/components/ui/sheet';
 import { Textarea } from '@/components/ui/textarea';
 import { Hint } from '@/components/ui/tooltip';
@@ -65,7 +63,7 @@ import { useAccount } from '@/lib/account';
 import { errorMessage, request, streamEvents } from '@/lib/api';
 import type { AiStatusView, ReplyEvent } from '../../../server/api-types';
 import type { ScopeView } from '@shared/contracts/outline';
-import { useApi, useApiPages, useSave, useSeed } from '@/lib/data';
+import { useApi, useApiAll, useApiPages, useSave, useSeed } from '@/lib/data';
 import { useUnsentGuard } from '@/lib/hooks';
 import { activityKeys, keys } from '@/lib/query';
 import { usePageMeta } from '@/lib/shell';
@@ -87,10 +85,34 @@ const GROUNDING_LABEL: Record<string, string> = {
   translated: 'Explained in your language from the cited sources. Rawi cannot check a translation word for word',
 };
 
+/** The short form beside the tutor's name. */
+const GROUNDING_PILL: Record<string, string> = {
+  materials: 'From your materials',
+  mixed: 'Partly beyond your materials',
+  general: 'Not from your materials',
+  insufficient: 'Not covered by your materials',
+  translated: 'Explained in your language',
+};
+
 /** A reply that says it went beyond the materials, so its attached passages are not its source. */
 const beyond = (grounding?: string | null) => grounding === 'general' || grounding === 'insufficient';
 
 /** Tutor sessions for a course, and New session in a dialog. */
+/** Sessions grouped by when they were last worked on: today, this week, earlier. */
+function byWhen(rows: TutorSession[]) {
+  const groups: [string, TutorSession[]][] = [
+    ['Today', []],
+    ['This week', []],
+    ['Earlier', []],
+  ];
+  // Counted the way the dates beside them are, so "6 days ago" is always this week.
+  for (const s of rows) {
+    const days = Math.floor((Date.now() - new Date(s.updatedAt).getTime()) / 86_400_000);
+    groups[days <= 0 ? 0 : days < 7 ? 1 : 2]![1].push(s);
+  }
+  return groups.filter(([, g]) => g.length);
+}
+
 export function TutorLibrary() {
   const { id = '' } = useParams();
   const [params] = useSearchParams();
@@ -109,6 +131,7 @@ export function TutorLibrary() {
     <Page>
       <PageHeader
         title="Tutor"
+        description="Work through a topic with a tutor that answers from your materials and says when it goes beyond them."
         actions={
           <Button size="lg" onClick={() => setCreating(true)}>
             <PlusIcon />
@@ -119,83 +142,96 @@ export function TutorLibrary() {
       {ai.data && !ai.data.available && (
         <Notice>{ai.data.reason} Sessions keep your questions and sources so you can pick them up later.</Notice>
       )}
-      <div className="flex flex-col gap-snug">
-        <Toolbar>
-          <div className="relative w-64 max-w-full">
-            <SearchIcon
-              className="text-muted-foreground absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2"
-              aria-hidden
-            />
-            <Input
-              aria-label="Search sessions"
-              placeholder="Search sessions"
-              className="pl-8"
-              value={query}
-              onChange={e => setQuery(e.target.value)}
-            />
-          </div>
-          <SegmentedControl
-            aria-label="Session status"
-            value={status}
-            onValueChange={setStatus}
-            options={[
-              { value: 'active', label: 'Active' },
-              { value: 'archived', label: 'Archived' },
-            ]}
-          />
-        </Toolbar>
-        {sessions.error ? (
-          <ErrorState error={sessions.error} onRetry={() => void sessions.refetch()} />
-        ) : sessions.isPending ? (
-          <ListLoading rows={3} />
-        ) : !rows.length ? (
-          <EmptyState
-            compact
-            title={
-              query
-                ? 'No sessions match your search'
-                : status === 'archived'
-                  ? 'No archived sessions'
-                  : 'No sessions yet'
-            }
-            description={
-              !query && status === 'active'
-                ? 'Start a session on a topic, a section of a material or an answer you want to understand.'
-                : undefined
-            }
-          />
-        ) : (
-          <List>
-            {rows.map(s => (
-              <ListRow
-                key={s.id}
-                to={`/tutor/${s.id}`}
-                title={s.title}
-                meta={[
-                  // The title is usually the topic already, so the topic is named only when it differs.
-                  s.topicLabel && s.topicLabel !== s.title ? s.topicLabel : s.topicLabel ? null : 'Not in the outline',
-                  STAGE_LABEL[s.stage],
-                  s.endedAt ? 'Ended' : null,
-                ]
-                  .filter(Boolean)
-                  .join(' · ')}
-                trailing={formatRelative(s.updatedAt)}
+      <div className="grid items-start gap-section lg:grid-cols-[minmax(0,1fr)_17rem]">
+        <div className="flex min-w-0 flex-col gap-snug">
+          <Toolbar>
+            <div className="relative w-64 max-w-full">
+              <SearchIcon
+                className="text-muted-foreground absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2"
+                aria-hidden
               />
-            ))}
-          </List>
-        )}
-        {sessions.hasNextPage && (
-          <Button
-            variant="secondary"
-            className="self-start"
-            loading={sessions.isFetchingNextPage}
-            onClick={() => void sessions.fetchNextPage()}
-          >
-            Load more
-          </Button>
-        )}
+              <Input
+                aria-label="Search sessions"
+                placeholder="Search sessions"
+                className="pl-8"
+                value={query}
+                onChange={e => setQuery(e.target.value)}
+              />
+            </div>
+            <SegmentedControl
+              aria-label="Session status"
+              value={status}
+              onValueChange={setStatus}
+              options={[
+                { value: 'active', label: 'Active' },
+                { value: 'archived', label: 'Archived' },
+              ]}
+            />
+          </Toolbar>
+          {sessions.error ? (
+            <ErrorState error={sessions.error} onRetry={() => void sessions.refetch()} />
+          ) : sessions.isPending ? (
+            <ListLoading rows={3} />
+          ) : !rows.length ? (
+            <EmptyState
+              compact
+              title={
+                query
+                  ? 'No sessions match your search'
+                  : status === 'archived'
+                    ? 'No archived sessions'
+                    : 'No sessions yet'
+              }
+              description={
+                !query && status === 'active'
+                  ? 'Start a session on a topic, a section of a material or an answer you want to understand.'
+                  : undefined
+              }
+            />
+          ) : (
+            <div className="flex flex-col gap-base">
+              {byWhen(rows).map(([when, group]) => (
+                <section key={when} aria-label={when} className="flex flex-col gap-1">
+                  <h2 className="text-muted-foreground text-sm">{when}</h2>
+                  <List>
+                    {group.map(s => (
+                      <ListRow
+                        key={s.id}
+                        to={`/tutor/${s.id}`}
+                        title={s.title}
+                        meta={[
+                          // The title is usually the topic already, so the topic is named only when it differs.
+                          s.topicLabel && s.topicLabel !== s.title
+                            ? s.topicLabel
+                            : s.topicLabel
+                              ? null
+                              : 'Not in the outline',
+                          STAGE_LABEL[s.stage],
+                          s.endedAt ? 'Ended' : null,
+                        ]
+                          .filter(Boolean)
+                          .join(' · ')}
+                        trailing={<span className="tabular">{formatRelative(s.updatedAt)}</span>}
+                      />
+                    ))}
+                  </List>
+                </section>
+              ))}
+            </div>
+          )}
+          {sessions.hasNextPage && (
+            <Button
+              variant="secondary"
+              className="self-start"
+              loading={sessions.isFetchingNextPage}
+              onClick={() => void sessions.fetchNextPage()}
+            >
+              Load more
+            </Button>
+          )}
+        </div>
+        <TutorNotes courseId={id} className="lg:border-l lg:pl-gutter" />
       </div>
-      <TutorNotes courseId={id} />
       <NewSessionDialog courseId={id} open={creating} onOpenChange={setCreating} />
     </Page>
   );
@@ -205,7 +241,7 @@ export function TutorLibrary() {
  * What the tutor remembers about the student in this course, written from sessions as they end
  * and read at the start of every session. Shown in full, and the student can clear it.
  */
-function TutorNotes({ courseId }: { courseId: string }) {
+function TutorNotes({ courseId, className }: { courseId: string; className?: string }) {
   const { user } = useAccount();
   const confirm = useConfirm();
   const notes = useApi<{ notes: string | null; updatedAt: string | null }>(`/v1/courses/${courseId}/tutor/notes`);
@@ -237,9 +273,9 @@ function TutorNotes({ courseId }: { courseId: string }) {
     }
   };
   return (
-    <section aria-labelledby="tutor-notes" className="bg-surface flex flex-col gap-tight rounded-lg border px-4 py-3">
+    <section aria-labelledby="tutor-notes" className={cn('flex flex-col gap-tight', className)}>
       <div className="flex items-center justify-between gap-snug">
-        <h2 id="tutor-notes" className="text-base font-medium">
+        <h2 id="tutor-notes" className="text-muted-foreground text-sm font-medium">
           What the tutor remembers
         </h2>
         {notes.data.notes && (
@@ -575,364 +611,393 @@ export function Tutor() {
       },
       () => setRenaming(null),
     );
+  const confirmEnd = async () => {
+    if (
+      await confirm({
+        title: 'End this session?',
+        description: 'You will see a summary. Start a new session to continue later.',
+        confirmLabel: 'End session',
+      })
+    )
+      endSession();
+  };
   return (
-    <div className="flex min-h-full flex-col">
-      <div className="ui-reading mx-auto flex w-full flex-1 flex-col gap-gutter px-4 pt-8 pb-6">
-        <header className="flex items-start justify-between gap-snug">
-          <div className="flex min-w-0 flex-col gap-1">
-            <h1 className="font-serif text-2xl leading-tight font-medium tracking-tight">{s.title}</h1>
-            <p className="text-muted-foreground text-sm">
-              {s.topicLabel ?? 'Not in the outline'} · {STAGE_LABEL[s.stage]}
-              {s.endedAt ? ` · Ended ${formatRelative(s.endedAt)}` : ''}
-              {s.archived ? ' · Archived' : ''}
-            </p>
-          </div>
-          <div className="flex shrink-0 items-center gap-1">
-            {d.summary && (
-              <Button variant="secondary" size="sm" onClick={() => setPanel({ kind: 'summary' })}>
-                Summary
-              </Button>
-            )}
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button variant="ghost" size="icon" aria-label="Session options">
-                  <MoreHorizontalIcon />
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent>
-                <DropdownMenuItem onSelect={() => setRenaming(s.title)}>
-                  <PencilIcon />
-                  Rename
-                </DropdownMenuItem>
-                {!s.endedAt && (
-                  <DropdownMenuItem
-                    disabled={!!text || save.busy}
-                    onSelect={async () => {
-                      if (
-                        await confirm({
-                          title: 'End this session?',
-                          description: 'You will see a summary. Start a new session to continue later.',
-                          confirmLabel: 'End session',
-                        })
-                      )
-                        endSession();
-                    }}
-                  >
-                    <CheckCircleIcon />
-                    End session
-                  </DropdownMenuItem>
-                )}
-                <DropdownMenuSeparator />
-                <DropdownMenuItem disabled={save.busy} onSelect={() => meta({ archived: !s.archived })}>
-                  {s.archived ? (
-                    <>
-                      <ArchiveRestoreIcon />
-                      Restore
-                    </>
-                  ) : (
-                    <>
-                      <ArchiveIcon />
-                      Archive
-                    </>
-                  )}
-                </DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
-          </div>
-        </header>
-
-        {status.data && !status.data.available && <Notice>{status.data.reason}</Notice>}
-        {s.source && (
-          <Link
-            className="text-primary-text inline-flex items-center gap-1.5 text-sm underline-offset-2 hover:underline"
-            to={blockPath(s.source.materialId, s.source.versionId, s.source.blockIds[0])}
-          >
-            <BookOpenIcon className="size-3.5" />
-            The text this session is about
-          </Link>
-        )}
-        {s.review && (
-          <details className="bg-surface rounded-lg border px-4 py-3">
-            <summary className="cursor-pointer text-base font-medium">The answer you're reviewing</summary>
-            <div className="mt-3 flex flex-col gap-2 text-base">
-              <p className="font-serif">{s.review.prompt}</p>
-              <div className="rounded-md border bg-card px-3 py-2 font-serif whitespace-pre-wrap">
-                {s.review.response}
-              </div>
-              {s.review.feedback && <p className="text-muted-foreground">{s.review.feedback}</p>}
+    <div className="flex min-h-full">
+      <div className="flex min-w-0 flex-1 flex-col">
+        <div className="mx-auto flex w-full max-w-3xl flex-1 flex-col gap-gutter px-gutter pt-8 pb-6">
+          <header className="flex items-start justify-between gap-snug border-b pb-base">
+            <div className="flex min-w-0 flex-col gap-1">
+              <h1 className="text-2xl leading-tight font-semibold tracking-tight">{s.title}</h1>
               <p className="text-muted-foreground text-sm">
-                {`${s.review.marksAwarded} of ${s.review.marksAvailable} marks`}
-                {s.review.usedHint ? ' · Hint used' : ''}
+                {s.topicLabel ? `Topic: ${s.topicLabel}` : 'Not in the outline'} · {STAGE_LABEL[s.stage]} · Started{' '}
+                {formatRelativeInline(s.createdAt)}
+                {s.endedAt ? ` · Ended ${formatRelativeInline(s.endedAt)}` : ''}
+                {s.archived ? ' · Archived' : ''}
               </p>
             </div>
-          </details>
-        )}
+            <div className="flex shrink-0 items-center gap-1">
+              {d.summary && (
+                <Button variant="secondary" size="sm" onClick={() => setPanel({ kind: 'summary' })}>
+                  Summary
+                </Button>
+              )}
+              {!s.endedAt && (
+                <Button variant="ghost" size="sm" disabled={!!text || save.busy} onClick={() => void confirmEnd()}>
+                  End session
+                </Button>
+              )}
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button variant="ghost" size="icon" aria-label="Session options">
+                    <MoreHorizontalIcon />
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent>
+                  <DropdownMenuItem onSelect={() => setRenaming(s.title)}>
+                    <PencilIcon />
+                    Rename
+                  </DropdownMenuItem>
+                  <DropdownMenuItem disabled={save.busy} onSelect={() => meta({ archived: !s.archived })}>
+                    {s.archived ? (
+                      <>
+                        <ArchiveRestoreIcon />
+                        Restore
+                      </>
+                    ) : (
+                      <>
+                        <ArchiveIcon />
+                        Archive
+                      </>
+                    )}
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            </div>
+          </header>
 
-        <ol className="flex flex-col gap-section" aria-label="Conversation">
-          {d.messages.length === 0 && (
-            <li className="text-muted-foreground text-base">Ask your first question below.</li>
+          {status.data && !status.data.available && <Notice>{status.data.reason}</Notice>}
+          {s.source && (
+            <Link
+              className="text-primary-text inline-flex items-center gap-1.5 text-sm underline-offset-2 hover:underline"
+              to={blockPath(s.source.materialId, s.source.versionId, s.source.blockIds[0])}
+            >
+              <BookOpenIcon className="size-3.5" />
+              The text this session is about
+            </Link>
           )}
-          {d.messages.map(m => {
-            const tutor = m.role === 'tutor';
-            const citations = m.provenance?.citations ?? [];
-            const body = tutor ? renderCitations(m.text, citations.length) : m.text;
-            return (
-              <li key={m.id} className="flex flex-col gap-1.5">
-                <span
-                  className="text-muted-foreground text-sm font-medium"
-                  title={tutor && m.provenance?.model && m.provenance.model !== 'none' ? m.provenance.model : undefined}
-                >
-                  {tutor ? 'Tutor' : 'You'}
-                </span>
-                <div dir="auto" className={cn(tutor ? 'font-serif' : 'bg-surface rounded-lg border px-4 py-3')}>
-                  <Prose
-                    text={body}
-                    size={tutor ? 'reading' : 'compact'}
-                    onCitation={
-                      citations.length
-                        ? n => {
-                            if (citations[n - 1]) setPanel({ kind: 'source', message: m, index: n - 1 });
-                          }
-                        : undefined
-                    }
-                  />
+          {s.review && (
+            <details className="bg-surface rounded-lg border px-4 py-3">
+              <summary className="cursor-pointer text-base font-medium">The answer you're reviewing</summary>
+              <div className="mt-3 flex flex-col gap-2 text-base">
+                <p className="font-serif">{s.review.prompt}</p>
+                <div className="rounded-md border bg-card px-3 py-2 font-serif whitespace-pre-wrap">
+                  {s.review.response}
                 </div>
-                {m.provenance?.check && (
-                  <CheckCard
-                    runId={m.provenance.check.runId}
-                    itemId={m.provenance.check.itemId}
-                    initial={data.data.runs?.find(r => r.id === m.provenance!.check!.runId)}
-                    initialAt={data.dataUpdatedAt}
-                    closed={closed}
-                    onChecked={() => void data.refetch()}
-                  />
-                )}
-                {tutor && (
-                  <div className="text-muted-foreground flex flex-wrap gap-x-3 gap-y-1 text-sm">
-                    {m.provenance?.grounding && <span>{GROUNDING_LABEL[m.provenance.grounding]}</span>}
-                    {m.provenance?.outsideScope && !beyond(m.provenance.grounding) && (
-                      <span>From outside what you are working on</span>
-                    )}
-                    {citations.length > 0 && (
-                      <button
-                        type="button"
-                        className="hover:text-foreground underline-offset-2 hover:underline"
-                        onClick={() => setPanel({ kind: 'source', message: m, index: 0 })}
+                {s.review.feedback && <p className="text-muted-foreground">{s.review.feedback}</p>}
+                <p className="text-muted-foreground text-sm">
+                  {`${s.review.marksAwarded} of ${s.review.marksAvailable} marks`}
+                  {s.review.usedHint ? ' · Hint used' : ''}
+                </p>
+              </div>
+            </details>
+          )}
+
+          <ol className="flex flex-col gap-section" aria-label="Conversation">
+            {d.messages.length === 0 && (
+              <li className="text-muted-foreground text-base">Ask your first question below.</li>
+            )}
+            {d.messages.map(m => {
+              const tutor = m.role === 'tutor';
+              const citations = m.provenance?.citations ?? [];
+              const body = tutor ? renderCitations(m.text, citations.length) : m.text;
+              return (
+                <li key={m.id} className={cn('flex flex-col gap-tight', !tutor && 'items-end')}>
+                  {tutor ? (
+                    <div className="flex flex-wrap items-center gap-tight">
+                      <span
+                        className="text-muted-foreground text-sm font-medium"
+                        title={m.provenance?.model && m.provenance.model !== 'none' ? m.provenance.model : undefined}
                       >
-                        {m.provenance?.attachedSources === citations.length
-                          ? beyond(m.provenance.grounding)
-                            ? // The reply did not draw on these, so they are offered as reading, not as its source.
-                              citations.length === 1
-                              ? 'A related passage in your materials'
-                              : `${citations.length} related passages in your materials`
-                            : citations.length === 1
-                              ? 'Where this may come from'
-                              : `${citations.length} places this may come from`
-                          : citations.length === 1
-                            ? '1 source'
-                            : `${citations.length} sources`}
-                      </button>
-                    )}
-                    {m.state === 'interrupted' && (
-                      <span className="text-warning-text">This reply was cut off and is incomplete.</span>
-                    )}
-                    {m.state === 'cancelled' && <span>You stopped this reply.</span>}
-                    {!!m.provenance?.droppedCitations && (
-                      <span>
-                        {m.provenance.droppedCitations === 1
-                          ? 'One citation did not match your materials and was removed.'
-                          : `${m.provenance.droppedCitations} citations did not match your materials and were removed.`}
+                        Rawi tutor
                       </span>
-                    )}
+                      {m.provenance?.grounding && (
+                        <Badge variant="neutral" className="font-normal">
+                          {GROUNDING_PILL[m.provenance.grounding] ?? GROUNDING_LABEL[m.provenance.grounding]}
+                        </Badge>
+                      )}
+                    </div>
+                  ) : (
+                    <span className="sr-only">You</span>
+                  )}
+                  <div
+                    dir="auto"
+                    className={cn(tutor ? 'ui-reading font-serif' : 'bg-muted max-w-[85%] rounded-lg px-4 py-2.5')}
+                  >
+                    <Prose
+                      text={body}
+                      size={tutor ? 'reading' : 'compact'}
+                      onCitation={
+                        citations.length
+                          ? n => {
+                              if (citations[n - 1]) setPanel({ kind: 'source', message: m, index: n - 1 });
+                            }
+                          : undefined
+                      }
+                    />
+                  </div>
+                  {m.provenance?.check && (
+                    <CheckCard
+                      runId={m.provenance.check.runId}
+                      itemId={m.provenance.check.itemId}
+                      initial={data.data.runs?.find(r => r.id === m.provenance!.check!.runId)}
+                      initialAt={data.dataUpdatedAt}
+                      closed={closed}
+                      onChecked={() => void data.refetch()}
+                    />
+                  )}
+                  {tutor && (
+                    <div className="text-muted-foreground flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
+                      {m.provenance?.grounding === 'translated' && <span>{GROUNDING_LABEL.translated}</span>}
+                      {m.provenance?.outsideScope && !beyond(m.provenance.grounding) && (
+                        <span>From outside what you are working on</span>
+                      )}
+                      {citations.length > 0 && (
+                        <button
+                          type="button"
+                          className="text-primary-text hover:bg-primary-subtle inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 text-xs"
+                          onClick={() => setPanel({ kind: 'source', message: m, index: 0 })}
+                        >
+                          <BookOpenIcon className="size-3.5" aria-hidden />
+                          {m.provenance?.attachedSources === citations.length
+                            ? beyond(m.provenance.grounding)
+                              ? // The reply did not draw on these, so they are offered as reading, not as its source.
+                                citations.length === 1
+                                ? 'A related passage in your materials'
+                                : `${citations.length} related passages in your materials`
+                              : citations.length === 1
+                                ? 'Where this may come from'
+                                : `${citations.length} places this may come from`
+                            : citations.length === 1
+                              ? '1 source'
+                              : `${citations.length} sources`}
+                        </button>
+                      )}
+                      {m.state === 'interrupted' && (
+                        <span className="text-warning-text">This reply was cut off and is incomplete.</span>
+                      )}
+                      {m.state === 'cancelled' && <span>You stopped this reply.</span>}
+                      {!!m.provenance?.droppedCitations && (
+                        <span>
+                          {m.provenance.droppedCitations === 1
+                            ? 'One citation did not match your materials and was removed.'
+                            : `${m.provenance.droppedCitations} citations did not match your materials and were removed.`}
+                        </span>
+                      )}
+                    </div>
+                  )}
+                  {!tutor && m.state === 'failed' && (
+                    <span className="text-danger-text text-sm">
+                      {m.failure ?? 'No reply was written for this question.'}
+                    </span>
+                  )}
+                </li>
+              );
+            })}
+            {live && (
+              <li className="flex flex-col gap-1.5" aria-live="polite">
+                <span className="text-muted-foreground text-sm font-medium">Rawi tutor</span>
+                {live.text && (
+                  <div className="ui-reading font-serif">
+                    <Prose
+                      text={live.text.replace(/\[\[[^\]]*\]\]/g, '').replace(/\[\[[^\]]*$|\[$/, '')}
+                      size="reading"
+                    />
                   </div>
                 )}
-                {!tutor && m.state === 'failed' && (
-                  <span className="text-danger-text text-sm">
-                    {m.failure ?? 'No reply was written for this question.'}
-                  </span>
+                {!live.text && !live.error && (
+                  <span className="text-muted-foreground text-base">Reading your materials…</span>
+                )}
+                {live.error && <span className="text-danger-text text-sm">{live.error}</span>}
+                {!live.error && (
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    className="self-start"
+                    loading={live.stopping}
+                    onClick={() => {
+                      setLive(prior => prior && { ...prior, stopping: true });
+                      void request(
+                        `/v1/ai/operations/${live.op}/cancel`,
+                        user.id,
+                        { operationId: crypto.randomUUID() },
+                        'POST',
+                      ).catch(e => toast.error(String(e instanceof Error ? e.message : e)));
+                    }}
+                  >
+                    Stop
+                  </Button>
                 )}
               </li>
-            );
-          })}
-          {live && (
-            <li className="flex flex-col gap-1.5" aria-live="polite">
-              <span className="text-muted-foreground text-sm font-medium">Tutor</span>
-              {live.text && (
-                <div className="font-serif">
-                  <Prose
-                    text={live.text.replace(/\[\[[^\]]*\]\]/g, '').replace(/\[\[[^\]]*$|\[$/, '')}
-                    size="reading"
-                  />
-                </div>
-              )}
-              {!live.text && !live.error && (
-                <span className="text-muted-foreground text-base">Reading your materials…</span>
-              )}
-              {live.error && <span className="text-danger-text text-sm">{live.error}</span>}
-              {!live.error && (
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  className="self-start"
-                  loading={live.stopping}
-                  onClick={() => {
-                    setLive(prior => prior && { ...prior, stopping: true });
-                    void request(
-                      `/v1/ai/operations/${live.op}/cancel`,
-                      user.id,
-                      { operationId: crypto.randomUUID() },
-                      'POST',
-                    ).catch(e => toast.error(String(e instanceof Error ? e.message : e)));
-                  }}
-                >
-                  Stop
-                </Button>
-              )}
-            </li>
-          )}
-        </ol>
-        {d.nextCursor !== null && (
-          <Button
-            variant="secondary"
-            className="self-start"
-            onClick={() =>
-              void request<TutorDetail>(`/v1/tutor/${id}?cursor=${d.nextCursor}`, user.id).then(
-                page => data.setData({ ...page, messages: [...d.messages, ...page.messages] }),
-                e => toast.error(String(e)),
-              )
-            }
-          >
-            Load more messages
-          </Button>
-        )}
-        {save.conflict && (
-          <div className="bg-warning-subtle text-warning-text flex flex-wrap items-center gap-snug rounded-md px-3 py-2 text-sm">
-            <span className="flex-1">This session changed in another tab. Your message is kept here.</span>
+            )}
+          </ol>
+          {d.nextCursor !== null && (
             <Button
-              size="sm"
-              variant="secondary"
-              onClick={() => void request<TutorDetail>(`/v1/tutor/${id}`, user.id).then(setReview)}
-            >
-              Review latest
-            </Button>
-          </div>
-        )}
-        <div ref={end} />
-      </div>
-
-      <div className="bg-background/95 sticky bottom-0 border-t backdrop-blur">
-        <form
-          className="ui-reading mx-auto flex flex-col gap-tight px-4 py-3"
-          onSubmit={e => {
-            e.preventDefault();
-            if (!asking && (text.trim() || pending.current))
-              ask({
-                path: `/v1/tutor/${id}/ask`,
-                method: 'POST',
-                body: {
-                  operationId: crypto.randomUUID(),
-                  expectedRevision: s.revision,
-                  text,
-                  action,
-                  ...(firstLanguage && inFirst ? { reply: firstLanguage } : {}),
-                },
-              });
-          }}
-        >
-          {!closed && d.next && !busy && (
-            <Button
-              type="button"
               variant="secondary"
               className="self-start"
-              disabled={!!text.trim()}
-              onClick={() => take(d.next!)}
+              onClick={() =>
+                void request<TutorDetail>(`/v1/tutor/${id}?cursor=${d.nextCursor}`, user.id).then(
+                  page => data.setData({ ...page, messages: [...d.messages, ...page.messages] }),
+                  e => toast.error(String(e)),
+                )
+              }
             >
-              {d.next.label}
-              <ArrowRightIcon />
+              Load more messages
             </Button>
           )}
-          {closed ? (
-            <p className="text-muted-foreground text-sm">
-              {s.archived
-                ? 'Restore this session to add questions.'
-                : 'This session has ended. Start a new one to keep going.'}
-            </p>
-          ) : (
-            <>
-              <Textarea
-                aria-label="Your question"
-                className="max-h-48 min-h-16 bg-card"
-                maxLength={4000}
-                value={text}
-                disabled={asking || save.busy || !!pending.current || !!pendingReply || !!live}
-                placeholder="Ask about this topic"
-                onChange={e => setText(e.target.value)}
-                onKeyDown={e => {
-                  if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) e.currentTarget.form?.requestSubmit();
-                }}
-              />
-              <div className="flex items-center gap-tight">
-                <Select
-                  aria-label="How to help"
-                  size="sm"
-                  className="w-52"
-                  value={action}
-                  onValueChange={setAction}
-                  disabled={busy}
-                  options={ACTIONS}
-                />
-                {firstLanguage && (
-                  <Hint
-                    label={`Explanations come in ${FIRST_LANGUAGES[firstLanguage]}, quoting your materials in English. During an open question it counts as language support.`}
-                  >
-                    <Button
-                      type="button"
-                      variant={inFirst ? 'primary' : 'ghost'}
-                      size="sm"
-                      aria-pressed={inFirst}
-                      disabled={busy}
-                      onClick={() => setInFirst(v => !v)}
-                    >
-                      <LanguagesIcon />
-                      In {FIRST_LANGUAGES[firstLanguage]}
-                    </Button>
-                  </Hint>
-                )}
-                <Button
-                  type="button"
-                  variant="secondary"
-                  size="sm"
-                  disabled={busy}
-                  onClick={() => quick('Ask me a question.', 'check')}
-                >
-                  <ListChecksIcon />
-                  Ask me a question
-                </Button>
-                {(askError || (save.error && !save.conflict)) && (
-                  <span className="text-danger-text min-w-0 flex-1 truncate text-sm" title={askError || save.error}>
-                    Not sent. {askError || save.error}
-                  </span>
-                )}
-                <Button
-                  type="submit"
-                  className="ml-auto"
-                  loading={asking}
-                  disabled={(!text.trim() && !pending.current) || (!!live && !asking)}
-                >
-                  {pending.current && !asking ? (
-                    'Retry'
-                  ) : (
-                    <>
-                      <ArrowUpIcon />
-                      Send
-                    </>
-                  )}
-                </Button>
-              </div>
-            </>
+          {save.conflict && (
+            <div className="bg-warning-subtle text-warning-text flex flex-wrap items-center gap-snug rounded-md px-3 py-2 text-sm">
+              <span className="flex-1">This session changed in another tab. Your message is kept here.</span>
+              <Button
+                size="sm"
+                variant="secondary"
+                onClick={() => void request<TutorDetail>(`/v1/tutor/${id}`, user.id).then(setReview)}
+              >
+                Review latest
+              </Button>
+            </div>
           )}
-        </form>
+          <div ref={end} />
+        </div>
+
+        <div className="bg-background/95 sticky bottom-0 border-t backdrop-blur">
+          <form
+            className="mx-auto flex max-w-3xl flex-col gap-tight px-gutter py-3"
+            onSubmit={e => {
+              e.preventDefault();
+              if (!asking && (text.trim() || pending.current))
+                ask({
+                  path: `/v1/tutor/${id}/ask`,
+                  method: 'POST',
+                  body: {
+                    operationId: crypto.randomUUID(),
+                    expectedRevision: s.revision,
+                    text,
+                    action,
+                    ...(firstLanguage && inFirst ? { reply: firstLanguage } : {}),
+                  },
+                });
+            }}
+          >
+            {!closed && d.next && !busy && (
+              <Button
+                type="button"
+                variant="secondary"
+                className="self-start"
+                disabled={!!text.trim()}
+                onClick={() => take(d.next!)}
+              >
+                {d.next.label}
+                <ArrowRightIcon />
+              </Button>
+            )}
+            {closed ? (
+              <p className="text-muted-foreground text-sm">
+                {s.archived
+                  ? 'Restore this session to add questions.'
+                  : 'This session has ended. Start a new one to keep going.'}
+              </p>
+            ) : (
+              <>
+                <div role="group" aria-label="How to help" className="flex flex-wrap gap-1.5">
+                  {ACTIONS.filter(a => a.value !== 'message').map(a => (
+                    <button
+                      key={a.value}
+                      type="button"
+                      aria-pressed={action === a.value}
+                      disabled={busy}
+                      onClick={() => setAction(action === a.value ? 'message' : a.value)}
+                      className={cn(
+                        'rounded-full border px-3 py-1 text-sm transition-colors disabled:opacity-50',
+                        action === a.value
+                          ? 'border-primary-subtle-border bg-primary-subtle text-primary-text'
+                          : 'text-muted-foreground hover:bg-hover hover:text-foreground',
+                      )}
+                    >
+                      {a.label}
+                    </button>
+                  ))}
+                </div>
+                <Textarea
+                  aria-label="Your question"
+                  className="max-h-48 min-h-16 bg-card"
+                  maxLength={4000}
+                  value={text}
+                  disabled={asking || save.busy || !!pending.current || !!pendingReply || !!live}
+                  placeholder="Ask about this topic"
+                  onChange={e => setText(e.target.value)}
+                  onKeyDown={e => {
+                    if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) e.currentTarget.form?.requestSubmit();
+                  }}
+                />
+                <div className="flex items-center gap-tight">
+                  {firstLanguage && (
+                    <Hint
+                      label={`Explanations come in ${FIRST_LANGUAGES[firstLanguage]}, quoting your materials in English. During an open question it counts as language support.`}
+                    >
+                      <Button
+                        type="button"
+                        variant={inFirst ? 'primary' : 'ghost'}
+                        size="sm"
+                        aria-pressed={inFirst}
+                        disabled={busy}
+                        onClick={() => setInFirst(v => !v)}
+                      >
+                        <LanguagesIcon />
+                        In {FIRST_LANGUAGES[firstLanguage]}
+                      </Button>
+                    </Hint>
+                  )}
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="sm"
+                    disabled={busy}
+                    onClick={() => quick('Ask me a question.', 'check')}
+                  >
+                    <ListChecksIcon />
+                    Ask me a question
+                  </Button>
+                  {(askError || (save.error && !save.conflict)) && (
+                    <span className="text-danger-text min-w-0 flex-1 truncate text-sm" title={askError || save.error}>
+                      Not sent. {askError || save.error}
+                    </span>
+                  )}
+                  <Button
+                    type="submit"
+                    className="ml-auto"
+                    loading={asking}
+                    disabled={(!text.trim() && !pending.current) || (!!live && !asking)}
+                  >
+                    {pending.current && !asking ? (
+                      'Retry'
+                    ) : (
+                      <>
+                        <ArrowUpIcon />
+                        Send
+                      </>
+                    )}
+                  </Button>
+                </div>
+              </>
+            )}
+          </form>
+        </div>
       </div>
+      <SessionRail
+        session={s}
+        messages={d.messages}
+        onSource={(message, index) => setPanel({ kind: 'source', message, index })}
+      />
 
       <Sheet
         open={!!panel}
@@ -1145,6 +1210,78 @@ function CheckCard({
         )
       )}
     </div>
+  );
+}
+
+/**
+ * Beside the conversation: the stage the session has reached, the materials its replies cited
+ * and what the tutor remembers from earlier sessions.
+ */
+function SessionRail({
+  session,
+  messages,
+  onSource,
+}: {
+  session: TutorSession;
+  messages: TutorMessage[];
+  onSource: (message: TutorMessage, index: number) => void;
+}) {
+  const materials = useApiAll<Material>(`/v1/courses/${session.courseId}/materials?limit=50`, 'materials');
+  const reached = STAGE_ORDER.indexOf(session.stage);
+  // Each cited material once, opened at the first reply that cites it.
+  const cited = new Map<string, { message: TutorMessage; index: number }>();
+  for (const m of messages)
+    (m.provenance?.citations ?? []).forEach((c, index) => {
+      if (!cited.has(c.materialId)) cited.set(c.materialId, { message: m, index });
+    });
+  const title = (id: string) => materials.data?.find(m => m.id === id)?.title ?? 'A material';
+  return (
+    <aside className="hidden w-72 shrink-0 border-l lg:block">
+      <div className="sticky top-0 flex max-h-screen flex-col gap-gutter overflow-y-auto p-gutter">
+        <section aria-labelledby="rail-stage" className="flex flex-col gap-tight">
+          <h2 id="rail-stage" className="text-muted-foreground text-sm font-medium">
+            Where this session is
+          </h2>
+          <ol className="flex flex-col gap-1.5 text-base">
+            {STAGE_ORDER.map((stage, i) => (
+              <li
+                key={stage}
+                aria-current={i === reached ? 'step' : undefined}
+                className={cn(
+                  'flex items-baseline gap-tight',
+                  i === reached ? 'text-foreground font-medium' : 'text-muted-foreground',
+                )}
+              >
+                <span className={cn('tabular w-4 text-xs', i === reached && 'text-primary-text')}>{i + 1}.</span>
+                {STAGE_LABEL[stage]}
+              </li>
+            ))}
+          </ol>
+        </section>
+        {cited.size > 0 && (
+          <section aria-labelledby="rail-sources" className="flex flex-col gap-tight border-t pt-gutter">
+            <h2 id="rail-sources" className="text-muted-foreground text-sm font-medium">
+              Sources used
+            </h2>
+            <ul className="flex flex-col gap-1.5">
+              {[...cited].map(([id, at]) => (
+                <li key={id}>
+                  <button
+                    type="button"
+                    className="text-primary-text inline-flex items-start gap-1.5 text-left text-base hover:underline"
+                    onClick={() => onSource(at.message, at.index)}
+                  >
+                    <BookOpenIcon className="mt-1 size-3.5 shrink-0" aria-hidden />
+                    {title(id)}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
+        <TutorNotes courseId={session.courseId} className="border-t pt-gutter" />
+      </div>
+    </aside>
   );
 }
 
