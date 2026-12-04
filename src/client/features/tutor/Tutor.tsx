@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { toast } from 'sonner';
 import {
@@ -9,6 +9,7 @@ import {
   BookOpenIcon,
   ListChecksIcon,
   MoreHorizontalIcon,
+  PanelRightIcon,
   PencilIcon,
   PlusIcon,
   SearchIcon,
@@ -246,6 +247,7 @@ function TutorNotes({ courseId, className }: { courseId: string; className?: str
   const confirm = useConfirm();
   const notes = useApi<{ notes: string | null; updatedAt: string | null }>(`/v1/courses/${courseId}/tutor/notes`);
   const [clearing, setClearing] = useState(false);
+  const uid = useId();
   if (!notes.data) return null;
   const clear = async () => {
     if (
@@ -273,9 +275,9 @@ function TutorNotes({ courseId, className }: { courseId: string; className?: str
     }
   };
   return (
-    <section aria-labelledby="tutor-notes" className={cn('flex flex-col gap-tight', className)}>
+    <section aria-labelledby={uid} className={cn('flex flex-col gap-tight', className)}>
       <div className="flex items-center justify-between gap-snug">
-        <h2 id="tutor-notes" className="text-muted-foreground text-sm font-medium">
+        <h2 id={uid} className="text-muted-foreground text-sm font-medium">
           What the tutor remembers
         </h2>
         {notes.data.notes && (
@@ -463,7 +465,7 @@ export function Tutor() {
   const [action, setAction] = useState('message');
   const [renaming, setRenaming] = useState<string | null>(null);
   const [panel, setPanel] = useState<
-    null | { kind: 'source'; message: TutorMessage; index: number } | { kind: 'summary' }
+    null | { kind: 'source'; message: TutorMessage; index: number } | { kind: 'summary' } | { kind: 'details' }
   >(null);
   const [review, setReview] = useState<TutorDetail | null>(null);
   const pending = useRef<Write | null>(null);
@@ -625,8 +627,8 @@ export function Tutor() {
     <div className="flex min-h-full">
       <div className="flex min-w-0 flex-1 flex-col">
         <div className="mx-auto flex w-full max-w-3xl flex-1 flex-col gap-gutter px-gutter pt-8 pb-6">
-          <header className="flex items-start justify-between gap-snug border-b pb-base">
-            <div className="flex min-w-0 flex-col gap-1">
+          <header className="flex flex-wrap items-start justify-between gap-snug border-b pb-base">
+            <div className="flex min-w-0 flex-[1_1_16rem] flex-col gap-1">
               <h1 className="text-2xl leading-tight font-semibold tracking-tight">{s.title}</h1>
               <p className="text-muted-foreground text-sm">
                 {s.topicLabel ? `Topic: ${s.topicLabel}` : 'Not in the outline'} · {STAGE_LABEL[s.stage]} · Started{' '}
@@ -636,6 +638,10 @@ export function Tutor() {
               </p>
             </div>
             <div className="flex shrink-0 items-center gap-1">
+              <Button variant="secondary" size="sm" className="lg:hidden" onClick={() => setPanel({ kind: 'details' })}>
+                <PanelRightIcon />
+                Details
+              </Button>
               {d.summary && (
                 <Button variant="secondary" size="sm" onClick={() => setPanel({ kind: 'summary' })}>
                   Summary
@@ -1009,6 +1015,21 @@ export function Tutor() {
           {panel?.kind === 'source' && (
             <SourcePanel message={panel.message} index={panel.index} onIndex={index => setPanel({ ...panel, index })} />
           )}
+          {panel?.kind === 'details' && (
+            <>
+              <SheetHeader>
+                <SheetTitle>Session details</SheetTitle>
+              </SheetHeader>
+              <SheetBody>
+                <SessionRail
+                  sheet
+                  session={s}
+                  messages={d.messages}
+                  onSource={(message, index) => setPanel({ kind: 'source', message, index })}
+                />
+              </SheetBody>
+            </>
+          )}
           {panel?.kind === 'summary' && d.summary && (
             <>
               <SheetHeader>
@@ -1221,11 +1242,15 @@ function SessionRail({
   session,
   messages,
   onSource,
+  sheet,
 }: {
   session: TutorSession;
   messages: TutorMessage[];
   onSource: (message: TutorMessage, index: number) => void;
+  /** Inside the details sheet on narrow screens, rather than the side column. */
+  sheet?: boolean;
 }) {
+  const uid = useId();
   const materials = useApiAll<Material>(`/v1/courses/${session.courseId}/materials?limit=50`, 'materials');
   const reached = STAGE_ORDER.indexOf(session.stage);
   // Each cited material once, opened at the first reply that cites it.
@@ -1235,52 +1260,56 @@ function SessionRail({
       if (!cited.has(c.materialId)) cited.set(c.materialId, { message: m, index });
     });
   const title = (id: string) => materials.data?.find(m => m.id === id)?.title ?? 'A material';
-  return (
-    <aside className="hidden w-72 shrink-0 border-l lg:block">
-      <div className="sticky top-0 flex max-h-screen flex-col gap-gutter overflow-y-auto p-gutter">
-        <section aria-labelledby="rail-stage" className="flex flex-col gap-tight">
-          <h2 id="rail-stage" className="text-muted-foreground text-sm font-medium">
-            Where this session is
+  const body = (
+    <>
+      <section aria-labelledby={`${uid}-stage`} className="flex flex-col gap-tight">
+        <h2 id={`${uid}-stage`} className="text-muted-foreground text-sm font-medium">
+          Where this session is
+        </h2>
+        <ol className="flex flex-col gap-1.5 text-base">
+          {STAGE_ORDER.map((stage, i) => (
+            <li
+              key={stage}
+              aria-current={i === reached ? 'step' : undefined}
+              className={cn(
+                'flex items-baseline gap-tight',
+                i === reached ? 'text-foreground font-medium' : 'text-muted-foreground',
+              )}
+            >
+              <span className={cn('tabular w-4 text-xs', i === reached && 'text-primary-text')}>{i + 1}.</span>
+              {STAGE_LABEL[stage]}
+            </li>
+          ))}
+        </ol>
+      </section>
+      {cited.size > 0 && (
+        <section aria-labelledby={`${uid}-sources`} className="flex flex-col gap-tight border-t pt-gutter">
+          <h2 id={`${uid}-sources`} className="text-muted-foreground text-sm font-medium">
+            Sources used
           </h2>
-          <ol className="flex flex-col gap-1.5 text-base">
-            {STAGE_ORDER.map((stage, i) => (
-              <li
-                key={stage}
-                aria-current={i === reached ? 'step' : undefined}
-                className={cn(
-                  'flex items-baseline gap-tight',
-                  i === reached ? 'text-foreground font-medium' : 'text-muted-foreground',
-                )}
-              >
-                <span className={cn('tabular w-4 text-xs', i === reached && 'text-primary-text')}>{i + 1}.</span>
-                {STAGE_LABEL[stage]}
+          <ul className="flex flex-col gap-1.5">
+            {[...cited].map(([id, at]) => (
+              <li key={id}>
+                <button
+                  type="button"
+                  className="text-primary-text inline-flex items-start gap-1.5 text-left text-base hover:underline"
+                  onClick={() => onSource(at.message, at.index)}
+                >
+                  <BookOpenIcon className="mt-1 size-3.5 shrink-0" aria-hidden />
+                  {title(id)}
+                </button>
               </li>
             ))}
-          </ol>
+          </ul>
         </section>
-        {cited.size > 0 && (
-          <section aria-labelledby="rail-sources" className="flex flex-col gap-tight border-t pt-gutter">
-            <h2 id="rail-sources" className="text-muted-foreground text-sm font-medium">
-              Sources used
-            </h2>
-            <ul className="flex flex-col gap-1.5">
-              {[...cited].map(([id, at]) => (
-                <li key={id}>
-                  <button
-                    type="button"
-                    className="text-primary-text inline-flex items-start gap-1.5 text-left text-base hover:underline"
-                    onClick={() => onSource(at.message, at.index)}
-                  >
-                    <BookOpenIcon className="mt-1 size-3.5 shrink-0" aria-hidden />
-                    {title(id)}
-                  </button>
-                </li>
-              ))}
-            </ul>
-          </section>
-        )}
-        <TutorNotes courseId={session.courseId} className="border-t pt-gutter" />
-      </div>
+      )}
+      <TutorNotes courseId={session.courseId} className="border-t pt-gutter" />
+    </>
+  );
+  if (sheet) return body;
+  return (
+    <aside className="hidden w-72 shrink-0 border-l lg:block">
+      <div className="sticky top-0 flex max-h-screen flex-col gap-gutter overflow-y-auto p-gutter">{body}</div>
     </aside>
   );
 }
