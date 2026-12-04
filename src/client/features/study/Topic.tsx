@@ -13,7 +13,7 @@ import { FieldError } from '@/components/ui/field';
 import { DocumentBlocks } from '@/features/materials/DocumentView';
 import type { ProgressData } from '@/features/progress/parts';
 import { STATE_LABEL, studyPlan, topicPath, type PlanTopic } from '@/features/study/plan';
-import { StepTrack, TopicMark, stateLine } from '@/features/study/parts';
+import { StepTrack, stateLine } from '@/features/study/parts';
 import { TOPIC_QUESTIONS, useTopicPractice } from '@/features/study/practise';
 import { useApi } from '@/lib/data';
 import { usePageMeta } from '@/lib/shell';
@@ -114,12 +114,18 @@ export function TopicPage() {
           </div>
           {topic.summary && <p className="text-muted-foreground max-w-prose text-base">{topic.summary}</p>}
         </div>
-        <div className="bg-card flex flex-col gap-snug rounded-lg border p-4 shadow-raised">
-          <StepTrack state={item.state} />
-          <div className="flex flex-wrap items-center justify-between gap-x-base gap-y-1">
-            <p className="text-base">{stateLine(item.state, item.mastery?.dueOn)}</p>
+        <div className="flex flex-col gap-snug border-y py-base">
+          <StepTrack state={item.state} className="max-w-xs" />
+          <div className="flex flex-wrap items-center gap-x-base gap-y-1">
+            <p className="text-muted-foreground text-base">{stateLine(item.state, item.mastery?.dueOn)}</p>
             {item.mastery && item.mastery.level !== 'not-checked' && (
-              <MasteryMeter level={item.mastery.level} secure={item.mastery.secure} sections={item.mastery.sections} />
+              <span className="sm:border-l sm:pl-base">
+                <MasteryMeter
+                  level={item.mastery.level}
+                  secure={item.mastery.secure}
+                  sections={item.mastery.sections}
+                />
+              </span>
             )}
           </div>
           {practice.error && <FieldError>{practice.error}</FieldError>}
@@ -143,7 +149,10 @@ export function TopicPage() {
       ) : (
         <div className="grid gap-section lg:grid-cols-[13rem_minmax(0,1fr)]">
           <aside className="hidden lg:block">
-            <nav aria-label="Sections of this topic" className="sticky top-6 flex flex-col gap-gutter text-sm">
+            <nav
+              aria-label="Sections of this topic"
+              className="sticky top-6 flex flex-col gap-base text-sm [&>*+*]:border-t [&>*+*]:pt-base"
+            >
               <div className="flex flex-col gap-1">
                 <span className="text-muted-foreground flex items-center gap-1.5">
                   <ClockIcon className="size-3.5" aria-hidden />
@@ -213,18 +222,18 @@ export function TopicPage() {
             ))}
 
             {s.mentions.length > 0 && (
-              <section className="flex flex-col gap-tight">
-                <h2 className="text-base font-semibold">Also mentioned in</h2>
-                <ul className="flex flex-col gap-1 text-base">
+              <section className="flex flex-wrap items-baseline gap-x-snug gap-y-1 border-t pt-base">
+                <h2 className="text-muted-foreground text-base font-normal">Also mentioned in</h2>
+                <ul className="flex flex-wrap gap-x-snug gap-y-1 text-base">
                   {s.mentions.map(m => (
                     <li key={`${m.materialId}:${m.sectionKey}`}>
                       <Link
                         to={readerPath(m.materialId, m.versionId, m.blockId)}
                         className="text-primary-text hover:underline"
+                        title={m.materialTitle}
                       >
                         {m.heading || m.materialTitle}
                       </Link>
-                      <span className="text-muted-foreground text-sm"> · {m.materialTitle}</span>
                     </li>
                   ))}
                 </ul>
@@ -259,16 +268,13 @@ function TopicLinks({ title, items, courseId }: { title: string; items: PlanTopi
   return (
     <div className="flex flex-col gap-1.5">
       <span className="text-muted-foreground">{title}</span>
-      <ul className="flex flex-col gap-1.5">
+      <ul className="flex flex-col gap-tight">
         {items.map(i => (
-          <li key={i.topic.id}>
-            <Link to={topicPath(courseId, i.topic.id)} className="hover:text-foreground flex items-start gap-tight">
-              <TopicMark state={i.state} className="mt-0.5 size-4" />
-              <span className="min-w-0">
-                {i.topic.title}
-                <span className="sr-only">, {STATE_LABEL[i.state]}</span>
-              </span>
+          <li key={i.topic.id} className="flex flex-col">
+            <Link to={topicPath(courseId, i.topic.id)} className="text-primary-text hover:underline">
+              {i.topic.title}
             </Link>
+            <span className="text-muted-foreground text-sm">{STATE_LABEL[i.state]}</span>
           </li>
         ))}
       </ul>
@@ -289,22 +295,21 @@ function Neighbour({
     <Link
       to={topicPath(courseId, item.topic.id)}
       className={cn(
-        'hover:bg-accent flex flex-col gap-1 rounded-lg border px-4 py-3 transition-colors',
-        direction === 'next' && 'sm:col-start-2 sm:text-right',
+        'hover:bg-accent flex items-center gap-snug rounded-lg border px-4 py-3 transition-colors',
+        direction === 'next' && 'flex-row-reverse sm:col-start-2 sm:text-right',
       )}
     >
-      <span
-        className={cn(
-          'text-muted-foreground inline-flex items-center gap-1.5 text-sm',
-          direction === 'next' && 'sm:justify-end',
-        )}
-      >
-        {direction === 'previous' ? <ArrowLeftIcon className="size-3.5" aria-hidden /> : null}
-        {direction === 'previous' ? 'Previous topic' : 'Next topic'}
-        {direction === 'next' ? <ArrowRightIcon className="size-3.5" aria-hidden /> : null}
+      {direction === 'previous' ? (
+        <ArrowLeftIcon className="text-muted-foreground size-4 shrink-0" aria-hidden />
+      ) : (
+        <ArrowRightIcon className="text-muted-foreground size-4 shrink-0" aria-hidden />
+      )}
+      <span className="flex min-w-0 flex-1 flex-col">
+        <span className="text-muted-foreground text-sm">
+          {direction === 'previous' ? 'Previous' : 'Next'} · {STATE_LABEL[item.state]}
+        </span>
+        <span className="truncate font-medium">{item.topic.title}</span>
       </span>
-      <span className="font-medium">{item.topic.title}</span>
-      <span className="text-muted-foreground text-sm">{STATE_LABEL[item.state]}</span>
     </Link>
   );
 }

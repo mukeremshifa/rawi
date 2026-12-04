@@ -80,7 +80,7 @@ export function Progress() {
               title: a.title,
               courseId: a.courseId,
               type: MODE_LABEL[a.mode],
-              score: a.marksAvailable ? `${a.marksAwarded}/${a.marksAvailable}` : '—',
+              score: a.marksAvailable ? `${a.marksAwarded} of ${a.marksAvailable}` : '—',
               note: a.assistanceRecord === 'unknown' ? 'Assistance not recorded' : undefined,
             }));
     const tutor: HistoryRow[] =
@@ -151,32 +151,35 @@ export function Progress() {
   return (
     <Page>
       <h1 className="sr-only">My learning</h1>
-      <div className="grid gap-gutter md:grid-cols-[minmax(0,1fr)_19rem]">
-        <div className="bg-card flex flex-col gap-gutter rounded-lg border p-gutter shadow-raised">
-          <div className="flex items-center gap-snug">
+      <section
+        aria-label="Your record"
+        className="bg-card grid gap-gutter rounded-xl border p-gutter shadow-raised md:grid-cols-[minmax(0,1fr)_16rem] md:gap-0"
+      >
+        <div className="flex min-w-0 flex-col gap-gutter md:pr-gutter">
+          <div className="flex items-center gap-base">
             <Avatar name={me.user.name || me.user.email} src={me.user.image} size="lg" className="size-12 text-base" />
             <div className="flex min-w-0 flex-col gap-0.5">
-              <span className="truncate font-serif text-2xl leading-tight font-medium">
+              <span className="truncate font-serif text-2xl leading-tight font-semibold">
                 {me.user.name || 'Your learning'}
               </span>
-              <span className="text-muted-foreground text-sm">
+              <span className="text-muted-foreground text-base">
                 {r.activeDays
                   ? `Studied on ${r.activeDays} ${r.activeDays === 1 ? 'day' : 'days'}, ${r.answered} ${r.answered === 1 ? 'question' : 'questions'} answered`
                   : 'Answer your first question to start your record.'}
               </span>
             </div>
           </div>
-          <div className="grid grid-cols-2 gap-gutter sm:grid-cols-4">
+          <div className="grid grid-cols-2 gap-y-base border-t pt-base sm:grid-cols-4 sm:[&>*+*]:border-l sm:[&>*+*]:pl-base">
             <Stat value={`${learned}/${topics.length}`} label="Topics learned" />
             <Stat value={`${secure}/${topics.length}`} label="Topics secure" />
             <Stat value={`${solid}/${topics.length}`} label="Topics answered unaided" />
             <Stat value={history.length} label="Finished activities" />
           </div>
         </div>
-        <div className="bg-card rounded-lg border p-gutter shadow-raised">
+        <div className="border-t pt-gutter md:border-t-0 md:border-l md:pt-0 md:pl-gutter">
           <HabitWeek streak={r.streak} studiedToday={r.studiedToday} week={r.week} />
         </div>
-      </div>
+      </section>
       {learning && (
         <Section title="Learning now">
           <LearningNow courses={r.courses} topics={r.topics} mastery={r.mastery} only={course || undefined} />

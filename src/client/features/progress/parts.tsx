@@ -222,7 +222,16 @@ const MOODS: CheckInMood[] = ['on-track', 'confident', 'struggling', 'less-time'
  * The daily check-in, as one quiet prompt. Picking a mood reveals optional
  * minutes and a note. Saved only when the server acknowledges it.
  */
-export function CheckInPrompt({ row, courseId }: { row: ProgressData; courseId?: string }) {
+export function CheckInPrompt({
+  row,
+  courseId,
+  stacked,
+}: {
+  row: ProgressData;
+  courseId?: string;
+  /** The question above the choices, for a narrow column. */
+  stacked?: boolean;
+}) {
   const save = useSave();
   const [mood, setMood] = useState<CheckInMood | null>(null);
   const [minutes, setMinutes] = useState<number | null>(null);
@@ -265,8 +274,8 @@ export function CheckInPrompt({ row, courseId }: { row: ProgressData; courseId?:
   };
   return (
     <div className="flex flex-col gap-snug">
-      <div className="flex flex-wrap items-center gap-x-snug gap-y-tight">
-        <span id="check-in-label" className="text-base font-medium">
+      <div className={cn('flex flex-wrap gap-x-snug gap-y-tight', stacked ? 'flex-col' : 'items-center')}>
+        <span id="check-in-label" className={cn('text-base', stacked ? 'text-muted-foreground' : 'font-medium')}>
           How is study going?
         </span>
         <div role="radiogroup" aria-labelledby="check-in-label" className="flex flex-wrap gap-1.5">

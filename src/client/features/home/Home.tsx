@@ -1,11 +1,12 @@
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { ArrowRightIcon, CheckCircle2Icon, CircleIcon, GraduationCapIcon } from 'lucide-react';
+import { ArrowRightIcon, CheckCircle2Icon, CheckIcon, CircleIcon, GraduationCapIcon } from 'lucide-react';
 import type { TutorDetail } from '@shared/contracts/tutor';
 import type { PlannerView } from '../../../server/api-types';
 
 import { ACTIVITY_LABEL, DueLabel, SESSION_STATUS_LABEL, formatRelativeInline } from '@/components/domain';
 import { Page, PageHeader, Section } from '@/components/layout';
+import { Meter } from '@/components/Meter';
 import { ErrorState, PageLoading } from '@/components/states';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -120,66 +121,121 @@ function SetupChecklist({ row }: { row: ProgressData }) {
   );
 }
 
+/** A date as a small calendar block: the month above the day. */
+function DateBlock({ date }: { date: string }) {
+  const d = new Date(`${date}T12:00:00`);
+  return (
+    <span className="flex w-9 shrink-0 flex-col items-center leading-tight" aria-hidden>
+      <span className="text-muted-foreground text-xs">{d.toLocaleDateString(undefined, { month: 'short' })}</span>
+      <span className="tabular text-md font-semibold">{d.getDate()}</span>
+    </span>
+  );
+}
+
+/** Today's sessions as a short timeline: the time, a mark on the line, then what and how long. */
+function TodayTimeline({ row }: { row: ProgressData }) {
+  const sessions = [...row.sessions].sort((a, b) => a.startMinutes - b.startMinutes);
+  if (!sessions.length) return <p className="text-muted-foreground py-2 text-base">Nothing planned for today.</p>;
+  return (
+    <ol className="flex flex-col">
+      {sessions.map((s, i) => {
+        const done = s.status !== 'planned';
+        return (
+          <li key={s.id}>
+            <Link
+              to={`/planner?session=${s.id}`}
+              className="hover:bg-surface focus-visible:bg-surface group grid grid-cols-[3.25rem_1.25rem_minmax(0,1fr)_auto] items-start gap-x-snug rounded-md px-tight outline-none"
+            >
+              <span className="text-muted-foreground tabular py-2.5 text-sm">{timeOfDay(s.startMinutes)}</span>
+              <span className="relative flex h-full justify-center" aria-hidden>
+                <span
+                  className={cn(
+                    'absolute w-px bg-border',
+                    i === 0 ? 'top-4' : 'top-0',
+                    i === sessions.length - 1 ? 'h-4' : 'bottom-0',
+                  )}
+                />
+                <span
+                  className={cn(
+                    'relative mt-3 flex size-4 items-center justify-center rounded-full',
+                    done ? 'bg-background border' : 'bg-background',
+                  )}
+                >
+                  {done ? (
+                    <CheckIcon className="text-muted-foreground size-2.5" strokeWidth={3} />
+                  ) : (
+                    <span className="bg-foreground size-2 rounded-full" />
+                  )}
+                </span>
+              </span>
+              <span className="flex min-w-0 flex-col py-2">
+                <span className={cn('truncate text-base', done ? 'text-muted-foreground' : 'font-medium')}>
+                  {s.title}
+                </span>
+                <span className="text-muted-foreground truncate text-sm">
+                  {s.durationMinutes} min · {ACTIVITY_LABEL[s.activity]} · {courseName(row, s.courseId)}
+                </span>
+              </span>
+              <span className="py-2.5">{done && <Badge>{SESSION_STATUS_LABEL[s.status]}</Badge>}</span>
+            </Link>
+          </li>
+        );
+      })}
+    </ol>
+  );
+}
+
 /**
- * Home: the next thing to do, the courses in progress with the way back in, today's plan and
- * unfinished practice, with the study habit and deadlines beside them.
+ * Home: the next thing to do with the study habit and check-in beside it, then today's plan,
+ * unfinished practice and other suggestions, with deadlines and the courses in progress beside them.
  */
 export function Home() {
   const me = useAccount();
   const data = useApi<ProgressData>('/v1/progress');
   const first = me.user.name.split(/\s+/)[0];
-  const header = (
-    <PageHeader
-      display
-      title={`${greeting()}${first ? `, ${first}` : ''}`}
-      description={
-        data.data
-          ? new Date(`${data.data.today}T12:00:00`).toLocaleDateString(undefined, {
-              weekday: 'long',
-              day: 'numeric',
-              month: 'long',
-            })
-          : undefined
-      }
-    />
-  );
+  const hello = `${greeting()}${first ? `, ${first}` : ''}`;
   if (data.isPending)
     return (
       <Page>
-        {header}
+        <PageHeader display title={hello} />
         <PageLoading label="Loading your day" />
       </Page>
     );
   if (data.error)
     return (
       <Page>
-        {header}
+        <PageHeader display title={hello} />
         <ErrorState error={data.error} onRetry={() => void data.refetch()} />
       </Page>
     );
   const row = data.data;
-  const planned = row.sessions.filter(s => s.status === 'planned').sort((a, b) => a.startMinutes - b.startMinutes);
+  const planned = row.sessions.filter(s => s.status === 'planned');
   const next = row.suggestions[0];
   const started = row.attempts.length > 0;
+  const date = new Date(`${row.today}T12:00:00`).toLocaleDateString(undefined, {
+    weekday: 'long',
+    day: 'numeric',
+    month: 'long',
+  });
   return (
     <Page>
-      {header}
-      {!started && <SetupChecklist row={row} />}
-      <div className="grid items-start gap-section lg:grid-cols-[minmax(0,1fr)_19rem]">
-        <div className="flex min-w-0 flex-col gap-section">
-          {next && (
-            <section
-              aria-labelledby="next-up"
-              className="bg-card flex flex-col gap-base rounded-lg border p-5 shadow-raised"
-            >
-              <div className="flex min-w-0 flex-1 flex-col gap-1">
-                <h2 id="next-up" className="text-muted-foreground text-sm font-medium">
-                  Next up · {courseName(row, next.courseId)}
-                </h2>
-                <p className="text-lg font-semibold tracking-tight text-balance">{next.title}</p>
-                <p className="text-muted-foreground text-base">{next.reason}</p>
-              </div>
-              <div className="flex flex-wrap items-center gap-snug">
+      <section
+        aria-labelledby="home-title"
+        className="bg-card grid gap-gutter rounded-xl border p-gutter shadow-raised md:grid-cols-[minmax(0,1fr)_19rem] md:gap-0 md:p-8"
+      >
+        <div className="flex min-w-0 flex-col gap-gutter md:pr-8">
+          <h1 id="home-title" className="text-base">
+            <span className="font-serif text-md font-semibold">{hello}</span>
+            <span className="text-muted-foreground"> · {date}</span>
+          </h1>
+          {next ? (
+            <div className="flex flex-col gap-snug">
+              <span className="text-muted-foreground text-sm">Next up · {courseName(row, next.courseId)}</span>
+              <p className="font-serif text-2xl leading-tight font-semibold tracking-tight text-balance">
+                {next.title}
+              </p>
+              <p className="text-muted-foreground max-w-prose text-md">{next.reason}</p>
+              <div className="mt-tight flex flex-wrap items-center gap-snug">
                 <Button asChild size="lg">
                   <Link to={next.to}>
                     Start
@@ -193,21 +249,23 @@ export function Home() {
                   About {next.minutes} min
                 </span>
               </div>
-            </section>
+            </div>
+          ) : (
+            <p className="text-muted-foreground max-w-prose text-md">
+              Nothing to suggest yet. Add a course and its materials, and the next step shows here.
+            </p>
           )}
-          <CheckInPrompt row={row} />
-          {row.topics.length > 0 && (
-            <Section
-              title="Your courses"
-              actions={
-                <Button asChild variant="ghost" size="sm">
-                  <Link to="/progress">My learning</Link>
-                </Button>
-              }
-            >
-              <LearningNow courses={row.courses} topics={row.topics} mastery={row.mastery} />
-            </Section>
-          )}
+        </div>
+        <div className="flex flex-col gap-gutter border-t pt-gutter md:border-t-0 md:border-l md:pt-0 md:pl-8">
+          <HabitWeek streak={row.streak} studiedToday={row.studiedToday} week={row.week} />
+          <div className="border-t pt-gutter">
+            <CheckInPrompt row={row} stacked />
+          </div>
+        </div>
+      </section>
+      {!started && <SetupChecklist row={row} />}
+      <div className="grid items-start gap-section lg:grid-cols-[minmax(0,1fr)_19rem]">
+        <div className="flex min-w-0 flex-col gap-section">
           <Section
             title="Today"
             actions={
@@ -216,22 +274,11 @@ export function Home() {
               </Button>
             }
           >
-            <ShortList
-              empty="Nothing planned for today."
-              items={row.sessions
-                .sort((a, b) => a.startMinutes - b.startMinutes)
-                .map(s => ({
-                  key: s.id,
-                  to: `/planner?session=${s.id}`,
-                  title: s.title,
-                  meta: `${timeOfDay(s.startMinutes)} · ${s.durationMinutes} min · ${ACTIVITY_LABEL[s.activity]} · ${courseName(row, s.courseId)}`,
-                  trailing: s.status !== 'planned' ? <Badge>{SESSION_STATUS_LABEL[s.status]}</Badge> : undefined,
-                }))}
-            />
+            <TodayTimeline row={row} />
             {planned.length > 0 && <p className="text-muted-foreground text-sm">{planned.length} still to do.</p>}
           </Section>
           {row.runs.length > 0 && (
-            <Section title="Unfinished practice">
+            <Section title="Pick up where you left off">
               <ShortList
                 empty=""
                 items={row.runs.slice(0, 5).map(r => ({
@@ -239,7 +286,16 @@ export function Home() {
                   to: `/runs/${r.id}`,
                   title: r.title,
                   meta: `${courseName(row, r.courseId)} · ${r.answered} of ${r.total} answered · started ${formatRelativeInline(r.startedAt)}`,
-                  trailing: <ArrowRightIcon className="text-muted-foreground size-4" aria-hidden />,
+                  trailing: (
+                    <span className="flex items-center gap-base">
+                      <Meter
+                        className="hidden w-24 sm:block"
+                        value={r.total ? r.answered / r.total : 0}
+                        label={`${r.answered} of ${r.total} answered`}
+                      />
+                      <ArrowRightIcon className="text-muted-foreground size-4" aria-hidden />
+                    </span>
+                  ),
                 }))}
               />
             </Section>
@@ -252,31 +308,52 @@ export function Home() {
                   key: s.id,
                   to: s.to,
                   title: s.title,
-                  meta: `${courseName(row, s.courseId)} · ${s.minutes} min`,
+                  meta: courseName(row, s.courseId),
+                  trailing: <span className="text-muted-foreground tabular text-sm">{s.minutes} min</span>,
                 }))}
               />
             </Section>
           )}
         </div>
-        <aside className="flex flex-col gap-section" aria-label="Your habit and deadlines">
-          <div className="bg-card rounded-lg border p-4 shadow-raised">
-            <HabitWeek streak={row.streak} studiedToday={row.studiedToday} week={row.week} />
-          </div>
+        <aside className="flex flex-col gap-section" aria-label="Deadlines and courses">
           <Section title="Upcoming deadlines">
-            <ShortList
-              empty="No assessments coming up."
-              items={[...row.assessments]
-                .sort((a, b) => a.date.localeCompare(b.date))
-                .slice(0, 6)
-                .map(a => ({
-                  key: a.id,
-                  to: `/course/${a.courseId}`,
-                  title: a.title,
-                  meta: courseName(row, a.courseId),
-                  trailing: <DueLabel date={a.date} />,
-                }))}
-            />
+            {row.assessments.length ? (
+              <ul className="divide-y border-y">
+                {[...row.assessments]
+                  .sort((a, b) => a.date.localeCompare(b.date))
+                  .slice(0, 6)
+                  .map(a => (
+                    <li key={a.id}>
+                      <Link
+                        to={`/course/${a.courseId}`}
+                        className="hover:bg-surface focus-visible:bg-surface flex items-start gap-snug py-3 outline-none"
+                      >
+                        <DateBlock date={a.date} />
+                        <span className="flex min-w-0 flex-col">
+                          <span className="truncate text-base font-medium">{a.title}</span>
+                          <span className="text-muted-foreground truncate text-sm">{courseName(row, a.courseId)}</span>
+                          <DueLabel date={a.date} />
+                        </span>
+                      </Link>
+                    </li>
+                  ))}
+              </ul>
+            ) : (
+              <p className="text-muted-foreground py-2 text-base">No assessments coming up.</p>
+            )}
           </Section>
+          {row.topics.length > 0 && (
+            <Section
+              title="Your courses"
+              actions={
+                <Button asChild variant="ghost" size="sm">
+                  <Link to="/progress">My learning</Link>
+                </Button>
+              }
+            >
+              <LearningNow courses={row.courses} topics={row.topics} mastery={row.mastery} compact />
+            </Section>
+          )}
         </aside>
       </div>
     </Page>
