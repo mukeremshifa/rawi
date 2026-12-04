@@ -156,7 +156,10 @@ export function CourseLibrary() {
               const f = facts(course.id);
               const p = f?.progress;
               return (
-                <li key={course.id} className="bg-card flex min-w-0 flex-col gap-snug rounded-lg border p-base shadow-raised">
+                <li
+                  key={course.id}
+                  className="bg-card flex min-w-0 flex-col gap-snug rounded-lg border p-base shadow-raised"
+                >
                   <div className="flex min-w-0 flex-col gap-0.5">
                     <Link
                       to={`/course/${course.id}`}
