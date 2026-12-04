@@ -21,7 +21,6 @@ import {
 import { Field, FieldSet } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import { NumberField } from '@/components/ui/number-field';
-import { RadioGroup } from '@/components/ui/radio-group';
 import { SegmentedControl } from '@/components/ui/segmented-control';
 import { Select } from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
@@ -294,7 +293,7 @@ function PreferencesSection({
               />
             </Field>
             <Field layout="row" label="Feedback">
-              <RadioGroup
+              <SegmentedControl
                 aria-label="Feedback"
                 value={v.feedback}
                 onValueChange={feedback => set({ feedback })}
@@ -324,8 +323,8 @@ function PreferencesSection({
             </Field>
           </Group>
           <Group title="Reminders" description="Shown in the app. Nothing is sent by email." footer={footer}>
-            <div className="grid gap-x-gutter gap-y-1.5 py-snug sm:grid-cols-[minmax(0,14rem)_minmax(0,1fr)]">
-              <span className="text-sm font-medium sm:pt-1">Remind me about</span>
+            <div className="grid gap-x-gutter gap-y-1.5 py-base sm:grid-cols-[minmax(0,1fr)_minmax(0,20rem)]">
+              <span className="text-base font-medium sm:pt-1">Remind me about</span>
               <FieldSet legend={<span className="sr-only">Reminder types</span>}>
                 <CheckboxRow
                   label="Upcoming assessments"

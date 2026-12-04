@@ -39,7 +39,7 @@ function Field({
   const errorId = error ? `${id}-error` : undefined;
   const describedBy = [descriptionId, errorId].filter(Boolean).join(' ') || undefined;
   const labelNode = (
-    <label htmlFor={id} className="text-sm font-medium">
+    <label htmlFor={id} className={cn(layout === 'row' ? 'text-base' : 'text-sm', 'font-medium')}>
       {label}
       {required && (
         <span aria-hidden className="text-muted-foreground">
@@ -75,7 +75,7 @@ function Field({
       <div
         data-slot="field"
         className={cn(
-          'grid gap-x-gutter gap-y-1.5 py-snug sm:grid-cols-[minmax(0,14rem)_minmax(0,1fr)] sm:items-start',
+          'grid gap-x-gutter gap-y-1.5 py-base sm:grid-cols-[minmax(0,1fr)_minmax(0,20rem)] sm:items-start',
           className,
         )}
       >
@@ -87,7 +87,7 @@ function Field({
             </p>
           )}
         </div>
-        <div className="flex min-w-0 flex-col gap-1.5">
+        <div className="flex min-w-0 flex-col gap-1.5 sm:items-end [&>*]:max-w-full">
           {control}
           {error && <FieldError id={errorId}>{error}</FieldError>}
         </div>
