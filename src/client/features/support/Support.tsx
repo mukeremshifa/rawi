@@ -1,6 +1,14 @@
 import { useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { SearchIcon } from 'lucide-react';
+import {
+  FileTextIcon,
+  FolderOpenIcon,
+  HistoryIcon,
+  LibraryIcon,
+  ListChecksIcon,
+  MessageCircleIcon,
+  SearchIcon,
+} from 'lucide-react';
 import type { SearchResults } from '../../../server/api-types';
 
 import { ReminderList } from '@/app/Reminders';
@@ -10,6 +18,42 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { ListLoading } from '@/components/ui/list';
 import { useApi } from '@/lib/data';
+
+const KIND_ICON: Record<string, typeof SearchIcon> = {
+  Course: LibraryIcon,
+  Material: FileTextIcon,
+  Topic: FolderOpenIcon,
+  'Practice set': ListChecksIcon,
+  'Tutor session': MessageCircleIcon,
+  Attempt: HistoryIcon,
+};
+const KIND_PLURAL: Record<string, string> = {
+  Course: 'Courses',
+  Material: 'Materials',
+  Topic: 'Topics',
+  'Practice set': 'Practice sets',
+  'Tutor session': 'Tutor sessions',
+  Attempt: 'Attempts',
+};
+
+/** The title with the searched words in bold. */
+function Highlight({ text, query }: { text: string; query: string }) {
+  const words = query
+    .split(/\s+/)
+    .filter(w => w.length >= 2)
+    .map(w => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+  if (!words.length) return text;
+  const parts = text.split(new RegExp(`(${words.join('|')})`, 'gi'));
+  return parts.map((part, i) =>
+    i % 2 ? (
+      <strong key={i} className="font-semibold">
+        {part}
+      </strong>
+    ) : (
+      part
+    ),
+  );
+}
 
 /** Search: titles across courses, materials, topics, sets, sessions and attempts. */
 export function Search() {
@@ -48,25 +92,39 @@ export function Search() {
       ) : !data.data.results.length ? (
         <p className="text-muted-foreground">Nothing matches "{submitted}".</p>
       ) : (
-        groups.map(group => (
-          <section key={group} className="flex flex-col gap-1">
-            <h2 className="text-muted-foreground text-xs font-medium tracking-wide uppercase">{group}</h2>
-            <ul className="divide-y border-y">
-              {data.data.results
-                .filter(r => r.category === group)
-                .map(r => (
-                  <li key={r.to + r.title}>
-                    <Link
-                      to={r.to}
-                      className="hover:bg-surface block truncate py-2.5 text-base outline-none focus-visible:bg-surface"
-                    >
-                      {r.title}
-                    </Link>
-                  </li>
-                ))}
-            </ul>
-          </section>
-        ))
+        <div className="flex flex-col gap-gutter">
+          <p className="text-muted-foreground text-sm">
+            {data.data.results.length} {data.data.results.length === 1 ? 'result' : 'results'} across your courses
+          </p>
+          {groups.map(group => {
+            const rows = data.data.results.filter(r => r.category === group);
+            const Icon = KIND_ICON[group] ?? FileTextIcon;
+            return (
+              <section key={group} className="flex flex-col gap-tight">
+                <h2 className="text-muted-foreground flex gap-tight px-tight text-sm font-medium">
+                  {KIND_PLURAL[group] ?? group}
+                  <span className="tabular">{rows.length}</span>
+                </h2>
+                <ul className="divide-y border-y">
+                  {rows.map(r => (
+                    <li key={r.to + r.title}>
+                      <Link
+                        to={r.to}
+                        className="hover:bg-hover focus-visible:bg-hover flex items-center gap-snug px-tight py-2.5 text-base outline-none"
+                      >
+                        <Icon className="text-muted-foreground size-4 shrink-0" aria-hidden />
+                        <span className="min-w-0 flex-1 truncate">
+                          <Highlight text={r.title} query={submitted} />
+                        </span>
+                        <span className="text-muted-foreground shrink-0 text-sm">{group}</span>
+                      </Link>
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            );
+          })}
+        </div>
       )}
       {data.data && data.data.results.length > 0 && (
         <p className="text-muted-foreground text-sm">
@@ -90,7 +148,7 @@ export function Notifications() {
           </Button>
         }
       />
-      <ReminderList />
+      <ReminderList page />
     </Page>
   );
 }
