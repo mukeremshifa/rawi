@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { BellIcon, CheckIcon, XIcon } from 'lucide-react';
+import { BellIcon, CalendarIcon, CheckIcon, ClockIcon, RotateCwIcon, XIcon } from 'lucide-react';
 import type { NotificationsView } from '../../server/api-types';
 
 import { DueLabel } from '@/components/domain';
@@ -10,9 +10,16 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { Hint } from '@/components/ui/tooltip';
 import { useApi, useSave } from '@/lib/data';
 import { keys } from '@/lib/query';
+import { cn } from '@/lib/utils';
 
 // Reminders change slowly: every few minutes while the page is open, and when you come back to it.
 const REMINDERS = { refetchInterval: 5 * 60_000, refetchOnWindowFocus: true };
+
+const REMINDER_ICON: Record<string, typeof BellIcon> = {
+  Assessment: CalendarIcon,
+  'Planned study': ClockIcon,
+  'Due review': RotateCwIcon,
+};
 
 export const REMINDER_CATEGORY: Record<string, string> = {
   Assessment: 'Assessment',
@@ -21,7 +28,16 @@ export const REMINDER_CATEGORY: Record<string, string> = {
 };
 
 /** The reminder list, shared by the header popover and the full page. */
-export function ReminderList({ onNavigate, limit }: { onNavigate?: () => void; limit?: number }) {
+export function ReminderList({
+  onNavigate,
+  limit,
+  page,
+}: {
+  onNavigate?: () => void;
+  limit?: number;
+  /** Rows under hairlines with Open, for the full page. */
+  page?: boolean;
+}) {
   const data = useApi<NotificationsView>('/v1/notifications', REMINDERS);
   const save = useSave();
   if (data.isPending) return <LoadingState lines={3} label="Loading reminders" />;
@@ -39,7 +55,7 @@ export function ReminderList({ onNavigate, limit }: { onNavigate?: () => void; l
       },
     );
   };
-  if (!rows.length) return <p className="text-muted-foreground py-2 text-base">Nothing needs your attention.</p>;
+  if (!rows.length) return <p className="text-muted-foreground px-1 py-2 text-base">Nothing needs your attention.</p>;
   return (
     <div className="flex flex-col gap-1">
       {save.error && (
@@ -50,50 +66,73 @@ export function ReminderList({ onNavigate, limit }: { onNavigate?: () => void; l
           </Button>
         </p>
       )}
-      <ul className="-mx-1 flex flex-col">
-        {rows.map(r => (
-          <li key={r.key} className="group hover:bg-accent flex items-start gap-2 rounded-md px-1 py-1.5">
-            <span
-              className={`mt-1.5 size-1.5 shrink-0 rounded-full ${r.status === 'read' ? 'bg-transparent' : 'bg-primary'}`}
-              aria-hidden
-            />
-            <Link to={r.to} onClick={onNavigate} className="min-w-0 flex-1">
-              <span className="block truncate text-base">{r.title}</span>
-              <span className="text-muted-foreground flex gap-1.5 text-sm">
-                {REMINDER_CATEGORY[r.category] ?? r.category}
-                <span aria-hidden>·</span>
-                <DueLabel date={r.date} />
-              </span>
-              {r.status !== 'read' && <span className="sr-only">Unread</span>}
-            </Link>
-            <span className="flex shrink-0 gap-0.5 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100">
-              {r.status !== 'read' && (
-                <Hint label="Mark read">
+      <ul className={cn('flex flex-col', page ? 'divide-y border-y' : '-mx-1')}>
+        {rows.map(r => {
+          const Icon = REMINDER_ICON[r.category] ?? BellIcon;
+          return (
+            <li
+              key={r.key}
+              className={cn(
+                'group flex items-start gap-tight',
+                page ? 'py-snug' : 'hover:bg-hover rounded-md px-1 py-tight',
+              )}
+            >
+              <span
+                className={cn(
+                  'mt-2 size-1.5 shrink-0 rounded-full',
+                  r.status === 'read' ? 'bg-transparent' : 'bg-primary',
+                )}
+                aria-hidden
+              />
+              <Icon className="text-muted-foreground mt-0.5 size-4 shrink-0" aria-hidden />
+              <Link to={r.to} onClick={onNavigate} className="min-w-0 flex-1">
+                <span className="block truncate text-base font-medium">{r.title}</span>
+                <span className="text-muted-foreground flex gap-1.5 text-sm">
+                  {REMINDER_CATEGORY[r.category] ?? r.category}
+                  <span aria-hidden>·</span>
+                  <DueLabel date={r.date} />
+                </span>
+                {r.status !== 'read' && <span className="sr-only">Unread</span>}
+              </Link>
+              <span
+                className={cn(
+                  'flex shrink-0 items-center gap-0.5',
+                  !page && 'opacity-100 sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100',
+                )}
+              >
+                {page && (
+                  <Button asChild variant="ghost" size="sm">
+                    <Link to={r.to}>Open</Link>
+                  </Button>
+                )}
+                {r.status !== 'read' && (
+                  <Hint label="Mark read">
+                    <Button
+                      variant="ghost"
+                      size="icon-sm"
+                      aria-label={`Mark ${r.title} read`}
+                      disabled={save.busy}
+                      onClick={() => mark(r.key, 'read')}
+                    >
+                      <CheckIcon />
+                    </Button>
+                  </Hint>
+                )}
+                <Hint label="Dismiss">
                   <Button
                     variant="ghost"
                     size="icon-sm"
-                    aria-label={`Mark ${r.title} read`}
+                    aria-label={`Dismiss ${r.title}`}
                     disabled={save.busy}
-                    onClick={() => mark(r.key, 'read')}
+                    onClick={() => mark(r.key, 'dismissed')}
                   >
-                    <CheckIcon />
+                    <XIcon />
                   </Button>
                 </Hint>
-              )}
-              <Hint label="Dismiss">
-                <Button
-                  variant="ghost"
-                  size="icon-sm"
-                  aria-label={`Dismiss ${r.title}`}
-                  disabled={save.busy}
-                  onClick={() => mark(r.key, 'dismissed')}
-                >
-                  <XIcon />
-                </Button>
-              </Hint>
-            </span>
-          </li>
-        ))}
+              </span>
+            </li>
+          );
+        })}
       </ul>
     </div>
   );
@@ -124,18 +163,18 @@ export function RemindersButton() {
           </Button>
         </PopoverTrigger>
       </Hint>
-      <PopoverContent align="end" className="w-80">
-        <div className="mb-1 flex items-center justify-between">
-          <p className="text-base font-semibold">Reminders</p>
-          <Link
-            to="/notifications"
-            onClick={() => setOpen(false)}
-            className="text-muted-foreground hover:text-foreground text-sm"
-          >
-            View all
-          </Link>
+      <PopoverContent align="end" className="w-96 p-0">
+        <p className="border-b px-base py-snug text-base font-semibold">Reminders</p>
+        <div className="max-h-96 overflow-y-auto px-tight py-1">
+          <ReminderList onNavigate={() => setOpen(false)} limit={8} />
         </div>
-        <ReminderList onNavigate={() => setOpen(false)} limit={8} />
+        <Link
+          to="/notifications"
+          onClick={() => setOpen(false)}
+          className="text-primary-text bg-surface hover:bg-hover block border-t px-base py-tight text-sm"
+        >
+          See all reminders
+        </Link>
       </PopoverContent>
     </Popover>
   );
