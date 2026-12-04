@@ -193,13 +193,16 @@ function RunItem({
       />
       <div className="flex min-w-0 flex-1 flex-col gap-tight">
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm" title={quiet ? looked : undefined}>
-          <span className={quiet ? 'text-muted-foreground' : 'font-medium'}>{when(run.startedAt)}</span>
           {quiet ? (
             <span className="text-muted-foreground">
-              · {TRIGGER[run.trigger]} · {run.state === 'failed' ? 'Did not finish' : 'Nothing to do'}
+              {when(run.startedAt)} · {TRIGGER[run.trigger]} ·{' '}
+              {run.state === 'failed' ? 'Did not finish' : 'Nothing to do'}
             </span>
           ) : (
-            <Badge>{TRIGGER[run.trigger]}</Badge>
+            <>
+              <span className="font-medium">{when(run.startedAt)}</span>
+              <Badge>{TRIGGER[run.trigger]}</Badge>
+            </>
           )}
           {run.state === 'failed' && <Badge variant="outline">Stopped early</Badge>}
           {run.state === 'running' && <Badge variant="accent">Running</Badge>}

@@ -144,7 +144,7 @@ export function CourseLibrary() {
             }
           />
         ) : (
-          <ul className="grid gap-base sm:grid-cols-2 xl:grid-cols-3">
+          <ul className="grid grid-cols-1 gap-base sm:grid-cols-2 xl:grid-cols-3">
             {pages.isPending &&
               [0, 1, 2].map(i => <li key={i} aria-hidden className="bg-muted h-48 animate-pulse rounded-lg" />)}
             {!pages.isPending && rows.length === 0 && (
@@ -156,7 +156,7 @@ export function CourseLibrary() {
               const f = facts(course.id);
               const p = f?.progress;
               return (
-                <li key={course.id} className="bg-card flex flex-col gap-snug rounded-lg border p-base shadow-raised">
+                <li key={course.id} className="bg-card flex min-w-0 flex-col gap-snug rounded-lg border p-base shadow-raised">
                   <div className="flex min-w-0 flex-col gap-0.5">
                     <Link
                       to={`/course/${course.id}`}
