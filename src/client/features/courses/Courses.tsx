@@ -1,14 +1,22 @@
 import { useMemo, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { toast } from 'sonner';
-import { ArchiveIcon, ArchiveRestoreIcon, PlusIcon, SearchIcon, SettingsIcon } from 'lucide-react';
+import {
+  ArchiveIcon,
+  ArchiveRestoreIcon,
+  ArrowRightIcon,
+  CalendarIcon,
+  HistoryIcon,
+  PlusIcon,
+  SearchIcon,
+  SettingsIcon,
+} from 'lucide-react';
 import { createCourseInput, type Course, type CourseDetail, type CreateCourseInput } from '@shared/contracts/workspace';
 import type { ProgressView } from '../../../server/api-types';
 
-import { DueLabel, formatRelative } from '@/components/domain';
+import { DueLabel, formatRelativeInline } from '@/components/domain';
 import { Page, PageHeader, Toolbar } from '@/components/layout';
 import { EmptyState, ErrorState } from '@/components/states';
-import { Avatar } from '@/components/ui/avatar';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -23,24 +31,14 @@ import { DropdownMenuItem, RowActions } from '@/components/ui/dropdown-menu';
 import { Field, FieldError } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import { SegmentedControl } from '@/components/ui/segmented-control';
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableEmpty,
-  TableHead,
-  TableHeader,
-  TableLoading,
-  TableRow,
-} from '@/components/ui/table';
 import { Meter } from '@/components/Meter';
 import { lastStudied } from '@/features/progress/parts';
-import { courseProgress } from '@/features/study/plan';
+import { courseProgress, topicPath } from '@/features/study/plan';
 import { useApi, useApiPages, useSave } from '@/lib/data';
 import { useUnsentGuard } from '@/lib/hooks';
 import { keys } from '@/lib/query';
 
-/** Courses: search, Active or Archived, and a table of courses. */
+/** Courses: search, Active or Archived, and a card for each course. */
 export function CourseLibrary() {
   const [params, setParams] = useSearchParams();
   const navigate = useNavigate();
@@ -95,6 +93,7 @@ export function CourseLibrary() {
     <Page>
       <PageHeader
         title="Courses"
+        description="A course holds a syllabus, its materials and your practice."
         actions={
           <Button size="lg" onClick={() => setCreating(true)}>
             <PlusIcon />
@@ -103,7 +102,19 @@ export function CourseLibrary() {
         }
       />
       <div className="flex flex-col gap-snug">
-        <Toolbar>
+        <Toolbar
+          actions={
+            <SegmentedControl
+              aria-label="Course status"
+              value={status}
+              onValueChange={setStatus}
+              options={[
+                { value: 'false', label: 'Active' },
+                { value: 'true', label: 'Archived' },
+              ]}
+            />
+          }
+        >
           <div className="relative w-64 max-w-full">
             <SearchIcon
               className="text-muted-foreground absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2"
@@ -117,15 +128,6 @@ export function CourseLibrary() {
               onChange={e => setQuery(e.target.value)}
             />
           </div>
-          <SegmentedControl
-            aria-label="Course status"
-            value={status}
-            onValueChange={setStatus}
-            options={[
-              { value: 'false', label: 'Active' },
-              { value: 'true', label: 'Archived' },
-            ]}
-          />
         </Toolbar>
         {save.error && <ErrorState title="The course was not updated" detail={save.error} onRetry={save.retry} />}
         {pages.error ? (
@@ -142,97 +144,109 @@ export function CourseLibrary() {
             }
           />
         ) : (
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>Course</TableHead>
-                <TableHead className="hidden w-40 sm:table-cell">Topics learned</TableHead>
-                <TableHead className="hidden w-36 md:table-cell">Next deadline</TableHead>
-                <TableHead className="hidden w-32 md:table-cell">Last studied</TableHead>
-                <TableHead className="w-10">
-                  <span className="sr-only">Actions</span>
-                </TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {pages.isPending && <TableLoading colSpan={5} rows={3} />}
-              {!pages.isPending && rows.length === 0 && (
-                <TableEmpty colSpan={5}>{query ? 'No courses match your search.' : 'No archived courses.'}</TableEmpty>
-              )}
-              {rows.map(course => {
-                const f = facts(course.id);
-                return (
-                  <TableRow key={course.id} onClick={() => navigate(`/course/${course.id}`)}>
-                    <TableCell className="max-w-0 py-2">
-                      <div className="flex items-center gap-snug">
-                        <Avatar name={course.name} shape="square" size="lg" />
-                        <div className="min-w-0">
-                          <Link
-                            to={`/course/${course.id}`}
-                            onClick={e => e.stopPropagation()}
-                            className="block truncate font-medium hover:underline"
-                          >
-                            {course.name}
-                          </Link>
-                          {course.description && (
-                            <span className="text-muted-foreground block truncate text-sm">{course.description}</span>
-                          )}
+          <ul className="grid gap-base sm:grid-cols-2 xl:grid-cols-3">
+            {pages.isPending &&
+              [0, 1, 2].map(i => <li key={i} aria-hidden className="bg-muted h-48 animate-pulse rounded-lg" />)}
+            {!pages.isPending && rows.length === 0 && (
+              <li className="text-muted-foreground col-span-full py-section text-center text-base">
+                {query ? 'No courses match your search.' : 'No archived courses.'}
+              </li>
+            )}
+            {rows.map(course => {
+              const f = facts(course.id);
+              const p = f?.progress;
+              return (
+                <li key={course.id} className="bg-card flex flex-col gap-snug rounded-lg border p-base shadow-raised">
+                  <div className="flex min-w-0 flex-col gap-0.5">
+                    <Link
+                      to={`/course/${course.id}`}
+                      className="truncate text-lg font-semibold tracking-tight hover:underline"
+                    >
+                      {course.name}
+                    </Link>
+                    {course.description && (
+                      <span className="text-muted-foreground truncate text-base">{course.description}</span>
+                    )}
+                  </div>
+                  {f &&
+                    (p && p.total ? (
+                      <div className="flex flex-col gap-1.5">
+                        <div className="flex items-baseline justify-between gap-snug text-sm">
+                          <span className="text-muted-foreground">Topics learned</span>
+                          <span className="tabular font-medium">
+                            {p.learned} of {p.total}
+                          </span>
                         </div>
+                        <Meter
+                          value={p.learned / p.total}
+                          label={`${course.name}: ${p.learned} of ${p.total} topics learned`}
+                        />
                       </div>
-                    </TableCell>
-                    <TableCell className="hidden sm:table-cell">
-                      {f &&
-                        (f.progress.total ? (
-                          <span className="flex flex-col gap-1">
-                            <span className="text-muted-foreground tabular text-sm">
-                              {f.progress.learned} of {f.progress.total}
-                            </span>
-                            <Meter
-                              value={f.progress.learned / f.progress.total}
-                              label={`${course.name}: ${f.progress.learned} of ${f.progress.total} topics learned`}
-                            />
+                    ) : (
+                      <p className="text-muted-foreground text-base">No topics yet. Add a syllabus to outline it.</p>
+                    ))}
+                  {f && (
+                    <ul className="text-muted-foreground flex flex-col gap-1 text-sm">
+                      <li className="flex items-center gap-1.5">
+                        <CalendarIcon className="size-3.5 shrink-0" aria-hidden />
+                        {f.deadline ? (
+                          <span className="min-w-0 truncate">
+                            Next deadline: {f.deadline.title}, <DueLabel date={f.deadline.date} />
                           </span>
                         ) : (
-                          <span className="text-muted-foreground text-sm">No topics yet</span>
-                        ))}
-                    </TableCell>
-                    <TableCell className="hidden md:table-cell">
-                      {f &&
-                        (f.deadline ? (
-                          <DueLabel date={f.deadline.date} />
+                          'No deadlines'
+                        )}
+                      </li>
+                      <li className="flex items-center gap-1.5">
+                        <HistoryIcon className="size-3.5 shrink-0" aria-hidden />
+                        {f.last ? `Last studied ${formatRelativeInline(f.last)}` : 'Not studied yet'}
+                      </li>
+                    </ul>
+                  )}
+                  <div className="mt-auto flex items-center justify-between gap-tight border-t pt-snug">
+                    <Button asChild variant="secondary" size="sm">
+                      <Link to={p?.currentId ? topicPath(course.id, p.currentId) : `/course/${course.id}`}>
+                        {p?.currentId ? 'Continue' : 'Open the course'}
+                        {p?.currentId && <ArrowRightIcon />}
+                      </Link>
+                    </Button>
+                    <RowActions label={`Actions for ${course.name}`}>
+                      <DropdownMenuItem onSelect={() => navigate(`/course/${course.id}/settings`)}>
+                        <SettingsIcon />
+                        Course settings
+                      </DropdownMenuItem>
+                      <DropdownMenuItem disabled={save.busy} onSelect={() => archive(course)}>
+                        {course.archived ? (
+                          <>
+                            <ArchiveRestoreIcon />
+                            Restore
+                          </>
                         ) : (
-                          <span className="text-muted-foreground text-sm">None</span>
-                        ))}
-                    </TableCell>
-                    <TableCell className="text-muted-foreground hidden text-sm md:table-cell">
-                      {f && (f.last ? formatRelative(f.last) : 'Not yet')}
-                    </TableCell>
-                    <TableCell>
-                      <RowActions label={`Actions for ${course.name}`}>
-                        <DropdownMenuItem onSelect={() => navigate(`/course/${course.id}/settings`)}>
-                          <SettingsIcon />
-                          Course settings
-                        </DropdownMenuItem>
-                        <DropdownMenuItem disabled={save.busy} onSelect={() => archive(course)}>
-                          {course.archived ? (
-                            <>
-                              <ArchiveRestoreIcon />
-                              Restore
-                            </>
-                          ) : (
-                            <>
-                              <ArchiveIcon />
-                              Archive
-                            </>
-                          )}
-                        </DropdownMenuItem>
-                      </RowActions>
-                    </TableCell>
-                  </TableRow>
-                );
-              })}
-            </TableBody>
-          </Table>
+                          <>
+                            <ArchiveIcon />
+                            Archive
+                          </>
+                        )}
+                      </DropdownMenuItem>
+                    </RowActions>
+                  </div>
+                </li>
+              );
+            })}
+            {!pages.isPending && status === 'false' && !query && (
+              <li>
+                <button
+                  type="button"
+                  onClick={() => setCreating(true)}
+                  className="text-muted-foreground hover:bg-hover hover:text-foreground flex h-full min-h-48 w-full flex-col items-center justify-center gap-1 rounded-lg border border-dashed p-base text-sm transition-colors"
+                >
+                  <PlusIcon className="size-4" aria-hidden />
+                  <span className="text-foreground font-medium">New course</span>
+                  <span>A name is all it needs.</span>
+                </button>
+              </li>
+            )}
+          </ul>
         )}
         {pages.hasNextPage && (
           <Button
