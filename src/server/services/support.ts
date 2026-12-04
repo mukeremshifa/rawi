@@ -18,7 +18,7 @@ import { notFound } from '../errors';
 import type { ReadDb, SocketDb, Transaction } from '../db/client';
 export async function search(db: ReadDb, workspaceId: string, query: string) {
   const pattern = `%${query.replace(/[\\%_]/g, '\\$&')}%`;
-  const found = [] as { title: string; category: string; to: string }[];
+  const found = [] as { title: string; category: string; to: string; courseId?: string }[];
   const courseRows = await db
     .select({ id: courses.id, title: courses.name })
     .from(courses)
@@ -27,14 +27,21 @@ export async function search(db: ReadDb, workspaceId: string, query: string) {
     .limit(10);
   found.push(...courseRows.map(r => ({ title: r.title, category: 'Course', to: `/course/${r.id}` })));
   const materialRows = await db
-    .select({ id: materials.id, title: materials.title })
+    .select({ id: materials.id, title: materials.title, courseId: materials.courseId })
     .from(materials)
     .where(and(eq(materials.workspaceId, workspaceId), ilike(materials.title, pattern)))
     .orderBy(asc(materials.id))
     .limit(10);
-  found.push(...materialRows.map(r => ({ title: r.title, category: 'Material', to: `/materials/${r.id}` })));
+  found.push(
+    ...materialRows.map(r => ({
+      title: r.title,
+      courseId: r.courseId,
+      category: 'Material',
+      to: `/materials/${r.id}`,
+    })),
+  );
   const sets = await db
-    .select({ id: learningSets.id, title: learningSets.name })
+    .select({ id: learningSets.id, title: learningSets.name, courseId: learningSets.courseId })
     .from(learningSets)
     .where(
       and(
@@ -45,23 +52,33 @@ export async function search(db: ReadDb, workspaceId: string, query: string) {
     )
     .orderBy(asc(learningSets.id))
     .limit(10);
-  found.push(...sets.map(r => ({ title: r.title, category: 'Practice set', to: `/sets/${r.id}` })));
+  found.push(
+    ...sets.map(r => ({ title: r.title, courseId: r.courseId, category: 'Practice set', to: `/sets/${r.id}` })),
+  );
   const sessions = await db
-    .select({ id: tutorSessions.id, title: tutorSessions.title })
+    .select({ id: tutorSessions.id, title: tutorSessions.title, courseId: tutorSessions.courseId })
     .from(tutorSessions)
     .where(and(eq(tutorSessions.workspaceId, workspaceId), ilike(tutorSessions.title, pattern)))
     .orderBy(asc(tutorSessions.id))
     .limit(10);
-  found.push(...sessions.map(r => ({ title: r.title, category: 'Tutor session', to: `/tutor/${r.id}` })));
+  found.push(
+    ...sessions.map(r => ({ title: r.title, courseId: r.courseId, category: 'Tutor session', to: `/tutor/${r.id}` })),
+  );
   const attempts = await db
-    .select({ id: learningAttempts.id, title: sql<string>`${learningAttempts.snapshot}->>'title'` })
+    .select({
+      id: learningAttempts.id,
+      courseId: learningAttempts.courseId,
+      title: sql<string>`${learningAttempts.snapshot}->>'title'`,
+    })
     .from(learningAttempts)
     .where(
       and(eq(learningAttempts.workspaceId, workspaceId), ilike(sql`${learningAttempts.snapshot}->>'title'`, pattern)),
     )
     .orderBy(asc(learningAttempts.id))
     .limit(10);
-  found.push(...attempts.map(r => ({ title: r.title, category: 'Attempt', to: `/attempts/${r.id}` })));
+  found.push(
+    ...attempts.map(r => ({ title: r.title, courseId: r.courseId, category: 'Attempt', to: `/attempts/${r.id}` })),
+  );
   const topicRows = await db
     .select({ id: topics.id, courseId: topics.courseId, title: topics.title })
     .from(topics)
@@ -69,9 +86,23 @@ export async function search(db: ReadDb, workspaceId: string, query: string) {
     .orderBy(asc(topics.id))
     .limit(10);
   found.push(
-    ...topicRows.map(r => ({ title: r.title, category: 'Topic', to: `/course/${r.courseId}/topics/${r.id}` })),
+    ...topicRows.map(r => ({
+      title: r.title,
+      courseId: r.courseId,
+      category: 'Topic',
+      to: `/course/${r.courseId}/topics/${r.id}`,
+    })),
   );
-  return { results: found, limitPerCategory: 10 };
+  // Each result names its course, so the same title in two courses can be told apart.
+  const names = new Map(
+    (
+      await db.select({ id: courses.id, name: courses.name }).from(courses).where(eq(courses.workspaceId, workspaceId))
+    ).map(c => [c.id, c.name]),
+  );
+  return {
+    results: found.map(({ courseId, ...r }) => ({ ...r, course: courseId ? (names.get(courseId) ?? null) : null })),
+    limitPerCategory: 10,
+  };
 }
 /** Reminders in one round trip: the plan, what the agent sent, and what was read or dismissed. */
 async function reminders(db: ReadDb | SocketDb | Transaction, workspaceId: string) {
@@ -133,26 +164,35 @@ async function reminders(db: ReadDb | SocketDb | Transaction, workspaceId: strin
     .map(r => ({ ...r, status: extra.states.find(s => s.key === r.key)?.status }))
     .sort((a, b) => a.date.localeCompare(b.date) || a.key.localeCompare(b.key));
 }
+/** Reminders still showing, and the ones dismissed, which stay dismissed. */
+const view = (rows: Awaited<ReturnType<typeof reminders>>) => ({
+  reminders: rows.filter(r => r.status !== 'dismissed'),
+  dismissed: rows.filter(r => r.status === 'dismissed'),
+});
 export async function notifications(db: SocketDb, workspaceId: string) {
-  return { reminders: (await reminders(db, workspaceId)).filter(r => r.status !== 'dismissed') };
+  return view(await reminders(db, workspaceId));
 }
 export async function markReminder(
   db: SocketDb,
   workspaceId: string,
   operationId: string,
-  key: string,
+  key: string | null,
   status: 'read' | 'dismissed',
 ) {
   return operation(db, workspaceId, operationId, { action: 'reminder', key, status }, async tx => {
-    if (!(await reminders(tx, workspaceId)).some(r => r.key === key)) throw notFound();
-    await tx
-      .insert(reminderStates)
-      .values({ workspaceId, key, status })
-      .onConflictDoUpdate({
-        target: [reminderStates.workspaceId, reminderStates.key],
-        set: { status },
-        setWhere: sql`${reminderStates.status} <> 'dismissed'`,
-      });
-    return { reminders: (await reminders(tx, workspaceId)).filter(r => r.status !== 'dismissed') };
+    // No key marks every unread reminder showing now, for "Mark all read".
+    const current = await reminders(tx, workspaceId);
+    const keys = key === null ? current.filter(r => !r.status).map(r => r.key) : [key];
+    if (key !== null && !current.some(r => r.key === key)) throw notFound();
+    if (keys.length)
+      await tx
+        .insert(reminderStates)
+        .values(keys.map(k => ({ workspaceId, key: k, status })))
+        .onConflictDoUpdate({
+          target: [reminderStates.workspaceId, reminderStates.key],
+          set: { status },
+          setWhere: sql`${reminderStates.status} <> 'dismissed'`,
+        });
+    return view(await reminders(tx, workspaceId));
   });
 }

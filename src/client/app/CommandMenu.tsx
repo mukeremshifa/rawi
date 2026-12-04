@@ -186,7 +186,9 @@ export function CommandMenu({
                 <CommandItem key={r.to + r.title} value={`${r.category} ${r.title} ${term}`} onSelect={() => go(r.to)}>
                   <Icon />
                   <span className="min-w-0 flex-1 truncate">{r.title}</span>
-                  <span className="text-muted-foreground text-sm">{r.category}</span>
+                  <span className="text-muted-foreground max-w-[45%] truncate text-sm">
+                    {r.course ? `${r.category} · ${r.course}` : r.category}
+                  </span>
                 </CommandItem>
               );
             })}

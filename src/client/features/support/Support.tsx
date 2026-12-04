@@ -11,12 +11,13 @@ import {
 } from 'lucide-react';
 import type { SearchResults } from '../../../server/api-types';
 
-import { ReminderList } from '@/app/Reminders';
-import { Page, PageHeader } from '@/components/layout';
+import { MarkAllRead, ReminderList } from '@/app/Reminders';
+import { Page, PageHeader, Toolbar } from '@/components/layout';
 import { ErrorState } from '@/components/states';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { ListLoading } from '@/components/ui/list';
+import { SegmentedControl } from '@/components/ui/segmented-control';
 import { useApi } from '@/lib/data';
 
 const KIND_ICON: Record<string, typeof SearchIcon> = {
@@ -94,7 +95,7 @@ export function Search() {
       ) : (
         <div className="flex flex-col gap-gutter">
           <p className="text-muted-foreground text-sm">
-            {data.data.results.length} {data.data.results.length === 1 ? 'result' : 'results'} across your courses
+            {data.data.results.length} {data.data.results.length === 1 ? 'result' : 'results'}
           </p>
           {groups.map(group => {
             const rows = data.data.results.filter(r => r.category === group);
@@ -113,8 +114,11 @@ export function Search() {
                         className="hover:bg-hover focus-visible:bg-hover flex items-center gap-snug px-tight py-2.5 text-base outline-none"
                       >
                         <Icon className="text-muted-foreground size-4 shrink-0" aria-hidden />
-                        <span className="min-w-0 flex-1 truncate">
-                          <Highlight text={r.title} query={submitted} />
+                        <span className="flex min-w-0 flex-1 flex-col">
+                          <span className="truncate">
+                            <Highlight text={r.title} query={submitted} />
+                          </span>
+                          {r.course && <span className="text-muted-foreground truncate text-sm">{r.course}</span>}
                         </span>
                         <span className="text-muted-foreground shrink-0 text-sm">{group}</span>
                       </Link>
@@ -137,6 +141,7 @@ export function Search() {
 
 /** Reminders: everything the header bell shows, in full. */
 export function Notifications() {
+  const [shown, setShown] = useState<'new' | 'dismissed'>('new');
   return (
     <Page width="narrow">
       <PageHeader
@@ -148,7 +153,20 @@ export function Notifications() {
           </Button>
         }
       />
-      <ReminderList page />
+      <div className="flex flex-col gap-snug">
+        <Toolbar actions={shown === 'new' ? <MarkAllRead /> : undefined}>
+          <SegmentedControl
+            aria-label="Which reminders"
+            value={shown}
+            onValueChange={setShown}
+            options={[
+              { value: 'new', label: 'Showing' },
+              { value: 'dismissed', label: 'Dismissed' },
+            ]}
+          />
+        </Toolbar>
+        <ReminderList page dismissed={shown === 'dismissed'} />
+      </div>
     </Page>
   );
 }
