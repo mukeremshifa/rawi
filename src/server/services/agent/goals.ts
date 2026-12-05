@@ -90,6 +90,15 @@ export async function makeGoal(
           : eq(studyGoals.id, id),
       ),
     );
+  // A goal the student sets for an assessment Rawi already set one for becomes theirs, with their title and date.
+  if (source === 'student' && row!.source !== 'student') {
+    const [claimed] = await db
+      .update(studyGoals)
+      .set({ title: input.title, date, source, status: 'active', updatedAt: new Date() })
+      .where(and(eq(studyGoals.workspaceId, workspaceId), eq(studyGoals.id, row!.id)))
+      .returning();
+    return publicGoal(claimed!);
+  }
   return publicGoal(row!);
 }
 
