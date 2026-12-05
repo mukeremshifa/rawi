@@ -232,8 +232,11 @@ export function publicQuestion(q: VersionedQuestion, show: boolean) {
   };
 }
 export async function runView(tx: Transaction, workspaceId: string, id: string): Promise<LearningRun> {
-  const run = await reconcileRun(tx, await ownRun(tx, workspaceId, id));
-  return viewOf(run, await reads(tx, runReads(tx, workspaceId, id, run.setId)));
+  return viewFor(tx, await reconcileRun(tx, await ownRun(tx, workspaceId, id)));
+}
+/** The view of a run already read and locked in this transaction, such as the row a write returned. */
+async function viewFor(tx: Transaction, run: typeof learningRuns.$inferSelect): Promise<LearningRun> {
+  return viewOf(run, await reads(tx, runReads(tx, run.workspaceId, run.id, run.setId)));
 }
 /** The set, its questions, the answers and any attempt of a run, for one round trip. */
 function runReads(db: Db | SocketDb, workspaceId: string, id: string, setId: string | SQL) {
@@ -471,13 +474,16 @@ export async function writeRun(
       }
       if (run.revision !== input.expectedRevision) throw conflict();
       await saveBatch(tx, run, input);
-      if (submit) await finalizeRun(tx, run, 'manual');
-      else
-        await tx
-          .update(learningRuns)
-          .set({ revision: run.revision + 1, position: input.position })
-          .where(eq(learningRuns.id, id));
-      return runView(tx, workspaceId, id);
+      if (submit) {
+        await finalizeRun(tx, run, 'manual');
+        return runView(tx, workspaceId, id);
+      }
+      const [saved] = await tx
+        .update(learningRuns)
+        .set({ revision: run.revision + 1, position: input.position })
+        .where(eq(learningRuns.id, id))
+        .returning();
+      return viewFor(tx, saved!);
     },
   );
 }
@@ -487,7 +493,8 @@ export async function transition(
   id: string,
   input: z.infer<typeof transitionInput>,
 ) {
-  await getRun(db, workspaceId, id);
+  // Commit deadline reconciliation even when the following write is rejected.
+  await settleDeadlines(db, workspaceId, id);
   return operation(db, workspaceId, input.operationId, { action: 'transition', id, input }, async tx => {
     const run = await reconcileRun(tx, await ownRun(tx, workspaceId, id));
     if (run.exam)
@@ -497,8 +504,16 @@ export async function transition(
         'Exam feedback is available only after submitting the whole paper.',
       );
     if (run.state !== 'active' || run.revision !== input.expectedRevision) throw conflict();
-    const set = await ownSet(tx, workspaceId, run.setId);
-    const item = (await setQuestions(tx, workspaceId, set.id)).find(i => i.id === input.itemId);
+    const r = await reads(tx, {
+      set: tx
+        .select()
+        .from(learningSets)
+        .where(and(eq(learningSets.workspaceId, workspaceId), eq(learningSets.id, run.setId))),
+      items: setQuestions(tx, workspaceId, run.setId),
+    });
+    const [set] = r.set;
+    if (!set) throw notFound();
+    const item = r.items.find(i => i.id === input.itemId);
     if (!item || (run.flashcardReview && !run.flashcardReview.itemIds.includes(item.id))) throw notFound();
     const selfMarked = item.question.format === 'flashcard' || item.question.format === 'self-check';
     if (
@@ -508,6 +523,7 @@ export async function transition(
       (input.action === 'language' && item.question.format === 'flashcard')
     )
       throw new ApiError(400, 'invalid_transition', 'This action is unavailable for this question.');
+    if (input.answers?.length) await saveBatch(tx, run, { ...input, answers: input.answers, position: run.position });
     const [prior] = await tx
       .select()
       .from(runAnswers)
@@ -522,7 +538,8 @@ export async function transition(
     )
       throw new ApiError(409, 'answer_required', 'Write your answer before you see the model answer.');
     // Language support counts only before the answer is checked: afterwards it is reading, not help.
-    if (input.action === 'language' && prior?.checked) return runView(tx, workspaceId, id);
+    const settledAlready = input.action === 'language' && !!prior?.checked;
+    if (settledAlready && !input.answers?.length) return viewFor(tx, run);
     const flag =
       input.action === 'check'
         ? { checked: true }
@@ -531,18 +548,19 @@ export async function transition(
           : input.action === 'language'
             ? { languageSupport: true }
             : { hinted: true };
-    await tx
-      .insert(runAnswers)
-      .values({
-        workspaceId,
-        courseId: run.courseId,
-        runId: id,
-        setId: set.id,
-        itemId: item.id,
-        response: { kind: 'none' },
-        ...flag,
-      })
-      .onConflictDoUpdate({ target: [runAnswers.runId, runAnswers.itemId], set: flag });
+    if (!settledAlready)
+      await tx
+        .insert(runAnswers)
+        .values({
+          workspaceId,
+          courseId: run.courseId,
+          runId: id,
+          setId: set.id,
+          itemId: item.id,
+          response: { kind: 'none' },
+          ...flag,
+        })
+        .onConflictDoUpdate({ target: [runAnswers.runId, runAnswers.itemId], set: flag });
     // A checked answer is marked now, so learner state follows the student through the run.
     if (input.action === 'check')
       await recordResults(
@@ -557,11 +575,12 @@ export async function transition(
         ],
         set.purpose === 'tutor',
       );
-    await tx
+    const [saved] = await tx
       .update(learningRuns)
       .set({ revision: run.revision + 1 })
-      .where(eq(learningRuns.id, id));
-    return runView(tx, workspaceId, id);
+      .where(eq(learningRuns.id, id))
+      .returning();
+    return viewFor(tx, saved!);
   });
 }
 /** One second pass, with initial ratings retained as self-rated provenance. */

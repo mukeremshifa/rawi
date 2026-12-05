@@ -151,28 +151,33 @@ export function Run() {
     };
     send({ path: `/v1/runs/${id}/${submit ? 'submit' : 'answers'}`, method: submit ? 'POST' : 'PUT', body }, submit);
   }
-  const transition = (action: 'check' | 'reveal' | 'hint' | 'language') => {
+  const transition = (action: 'check' | 'reveal' | 'hint' | 'language', withDrafts = false) => {
     if (run && item)
       send({
         path: `/v1/runs/${id}/transition`,
         method: 'POST',
-        body: { operationId: crypto.randomUUID(), expectedRevision: run.revision, itemId: item.id, action },
+        body: {
+          operationId: crypto.randomUUID(),
+          expectedRevision: run.revision,
+          itemId: item.id,
+          action,
+          // Unsaved answers go with the action, so checking a fresh answer is one request.
+          ...(withDrafts
+            ? { answers: Object.entries(drafts).map(([itemId, response]) => ({ itemId, response })) }
+            : {}),
+        },
       });
   };
-  // Checking an answer that has not saved yet saves it first, then checks.
+  // While a save is in flight, an action waits for it, then goes.
   const [queued, setQueued] = useState<'check' | 'reveal' | null>(null);
   const act = (action: 'check' | 'reveal') => {
-    if (!dirty) {
-      transition(action);
-      return;
-    }
-    setQueued(action);
-    if (!blocked) saveAnswers();
+    if (blocked && dirty) setQueued(action);
+    else transition(action, dirty);
   };
   useEffect(() => {
-    if (queued && !dirty && !blocked) {
+    if (queued && !blocked) {
       setQueued(null);
-      transition(queued);
+      transition(queued, dirty);
     }
   }, [queued, dirty, save.busy]);
   useEffect(() => {
