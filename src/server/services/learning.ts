@@ -26,6 +26,7 @@ import {
   learningOperations,
   workspaces,
   plannedSessions,
+  scopes,
 } from '../db/schema';
 import { hash, lockCourse } from './materials';
 import { bumpPlanner } from './planning';
@@ -248,7 +249,21 @@ function runReads(db: Db | SocketDb, workspaceId: string, id: string, setId: str
       .select({ id: learningAttempts.id })
       .from(learningAttempts)
       .where(and(eq(learningAttempts.workspaceId, workspaceId), eq(learningAttempts.runId, id))),
+    topic: db
+      .select({ topicId: scopes.topicId })
+      .from(scopes)
+      .innerJoin(learningRuns, eq(learningRuns.scopeId, scopes.id))
+      .where(and(eq(learningRuns.workspaceId, workspaceId), eq(learningRuns.id, id), eq(scopes.kind, 'topic'))),
   };
+}
+
+/**
+ * A section can teach more than one topic, so a question keeps only its section's first topic.
+ * In a run started for one topic, every question came from that topic's sections, so the run's
+ * topic is the one to name.
+ */
+function inTopic(question: VersionedQuestion, topicId: string | null | undefined): VersionedQuestion {
+  return topicId && question.topicId !== topicId ? { ...question, topicId, topicLabel: undefined } : question;
 }
 function viewOf(run: typeof learningRuns.$inferSelect, r: Rows<ReturnType<typeof runReads>>): LearningRun {
   const id = run.id;
@@ -256,6 +271,7 @@ function viewOf(run: typeof learningRuns.$inferSelect, r: Rows<ReturnType<typeof
   if (!set) throw notFound();
   const { items, answers } = r;
   const [attempt] = r.attempt;
+  const topicId = r.topic[0]?.topicId;
   return {
     id,
     flashcardReview: run.flashcardReview,
@@ -284,7 +300,7 @@ function viewOf(run: typeof learningRuns.$inferSelect, r: Rows<ReturnType<typeof
         const hint = a?.hinted ? hintFor(item.question) : null;
         return {
           id: item.id,
-          question: publicQuestion(item.question, show),
+          question: publicQuestion(inTopic(item.question, topicId), show),
           response,
           checked: !!a?.checked,
           revealed: !!a?.revealed,
@@ -661,11 +677,17 @@ export async function finalizeRun(
   const completedAt = new Date();
   const items = await setQuestions(tx, run.workspaceId, run.setId);
   const answers = await tx.select().from(runAnswers).where(eq(runAnswers.runId, run.id));
+  const [scope] = run.scopeId
+    ? await tx
+        .select({ topicId: scopes.topicId })
+        .from(scopes)
+        .where(and(eq(scopes.workspaceId, run.workspaceId), eq(scopes.id, run.scopeId), eq(scopes.kind, 'topic')))
+    : [];
   const answered = items.map(item => {
     const a = answers.find(a => a.itemId === item.id);
     return {
       itemId: item.itemId,
-      question: item.question,
+      question: inTopic(item.question, scope?.topicId),
       result: toQuestionAttempt(item.question, a?.response ?? { kind: 'none' }, !!a?.hinted),
       languageSupport: !!a?.languageSupport,
     };
