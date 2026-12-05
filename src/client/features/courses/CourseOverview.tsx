@@ -724,7 +724,8 @@ function OutlineSection({
               )}
               <span className="text-muted-foreground flex flex-wrap items-center gap-x-snug gap-y-0.5 text-sm">
                 {current && <span className="text-primary-text font-medium">Up next</span>}
-                <span>{STATE_LABEL[item.state]}</span>
+                {/* Worked on with nothing marked yet: My learning's wording, not "Not started". */}
+                <span>{item.state === 'new' && last ? 'Not checked yet' : STATE_LABEL[item.state]}</span>
                 {item.due && <span className="text-warning-text">Due for review</span>}
                 {last && <span>Studied {formatRelativeInline(last)}</span>}
                 {!item.readable && <span>Nothing to read yet</span>}
