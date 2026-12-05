@@ -393,6 +393,8 @@ export function MaterialReader() {
           {usable && !pages.isPending && !blocks.length && <Notice>No readable text was found in this version.</Notice>}
           {v && blocks.length > 0 && (
             <DocumentBlocks
+              // Room inside the column for the block actions, which sit beside the text from sm up.
+              className="sm:pr-11"
               blocks={blocks}
               pagination={v.pagination}
               assetUrl={assetPath(materialId, v.id)}
