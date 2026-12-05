@@ -138,6 +138,16 @@ practiceRoutes.get('/courses/:id/attempts', async c => {
 practiceRoutes.get('/attempts/:id', async c =>
   c.json(await learning.attempt(c.get('db'), c.get('workspaceId'), uuid.parse(c.req.param('id')))),
 );
+practiceRoutes.post('/runs/:id/drop', async c =>
+  c.json(
+    await learning.dropRun(
+      c.get('socket'),
+      c.get('workspaceId'),
+      uuid.parse(c.req.param('id')),
+      await jsonInput(c, writeInput),
+    ),
+  ),
+);
 practiceRoutes.post('/runs/:id/revisit', async c =>
   c.json(
     await learning.revisitFlashcards(

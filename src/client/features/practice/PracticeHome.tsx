@@ -27,6 +27,7 @@ import {
   TableRow,
 } from '@/components/ui/table';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { useConfirm } from '@/components/ui/alert-dialog';
 import { useAccount } from '@/lib/account';
 import { errorMessage, request } from '@/lib/api';
 import { useApi, useApiPages } from '@/lib/data';
@@ -60,10 +61,13 @@ export function Practice() {
   const outline = useApi<OutlineView>(`/v1/courses/${id}/outline`);
   const saved = useApi<{ scopes: ScopeSummary[] }>(`/v1/courses/${id}/scopes`);
   const status = useApi<AiStatusView>('/v1/ai/status', { staleTime: 5 * 60_000 });
-  const runs = useApiPages<{ id: string; title: string; startedAt: string }, 'runs'>(
-    `/v1/courses/${id}/runs?limit=100`,
-    'runs',
-  );
+  const confirm = useConfirm();
+  const [dropping, setDropping] = useState<string | null>(null),
+    [dropError, setDropError] = useState('');
+  const runs = useApiPages<
+    { id: string; title: string; startedAt: string; revision: number; exam: boolean; total: number; answered: number },
+    'runs'
+  >(`/v1/courses/${id}/runs?limit=100`, 'runs');
   const [scope, setScope] = useState(
     params.get('scopeId')
       ? `scope:${params.get('scopeId')}`
@@ -131,6 +135,34 @@ export function Practice() {
     pendingStart.current = null;
     setActivities(list => (on ? [...list, activity] : list.filter(a => a !== activity)));
   };
+  const drop = async (r: { id: string; title: string; revision: number; answered: number }) => {
+    if (
+      !(await confirm({
+        title: `Drop ${r.title}?`,
+        description: r.answered
+          ? 'The run and its unsubmitted answers are removed. Answers you already checked stay in your learning record.'
+          : 'The run is removed. You can start a new one at any time.',
+        confirmLabel: 'Drop run',
+        destructive: true,
+      }))
+    )
+      return;
+    setDropping(r.id);
+    setDropError('');
+    try {
+      await request(
+        `/v1/runs/${r.id}/drop`,
+        user.id,
+        { operationId: crypto.randomUUID(), expectedRevision: r.revision },
+        'POST',
+      );
+      await runs.refetch();
+    } catch (e) {
+      setDropError(errorMessage(e));
+    } finally {
+      setDropping(null);
+    }
+  };
   return (
     <Page>
       <PageHeader title="Practice" description="Questions from your own bank, unseen ones first." />
@@ -143,8 +175,14 @@ export function Practice() {
                   <Link to={`/runs/${r.id}`} className="truncate text-base font-medium hover:underline">
                     {r.title}
                   </Link>
-                  <span className="text-muted-foreground text-sm">Started {formatRelativeInline(r.startedAt)}</span>
+                  <span className="text-muted-foreground text-sm">
+                    {r.exam ? 'Exam rehearsal · ' : ''}
+                    {r.answered} of {r.total} answered · Started {formatRelativeInline(r.startedAt)}
+                  </span>
                 </span>
+                <Button variant="ghost" className="shrink-0" disabled={dropping === r.id} onClick={() => void drop(r)}>
+                  Drop
+                </Button>
                 <Button asChild variant="secondary" className="shrink-0">
                   <Link to={`/runs/${r.id}`}>
                     Continue
@@ -154,6 +192,7 @@ export function Practice() {
               </li>
             ))}
           </ul>
+          {dropError && <FieldError>{dropError}</FieldError>}
         </Section>
       )}
       <section
