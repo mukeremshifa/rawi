@@ -1,4 +1,5 @@
 import { useCallback, useRef, useState } from 'react';
+import { titleFromName } from '@shared/domain/material-title';
 import { Link } from 'react-router-dom';
 import { FileIcon, UploadIcon, XIcon } from 'lucide-react';
 import { fileTypes } from '@shared/contracts/constants';
@@ -27,17 +28,7 @@ export function checkFile(file: File): { type: FileType } | { reason: string } {
   return { type: type as FileType };
 }
 
-/** A readable title from a filename: no extension, spaces for underscores and hyphens, the learner's casing kept. */
-export function titleFromName(name: string) {
-  const title = name
-    .replace(/\.[^.]+$/, '')
-    .replace(/[_-]+/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim()
-    .slice(0, 200)
-    .trim();
-  return title || name.slice(0, 200);
-}
+export { titleFromName };
 
 export async function hashFile(file: File) {
   return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', await file.arrayBuffer())), n =>
