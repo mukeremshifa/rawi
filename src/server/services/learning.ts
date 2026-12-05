@@ -26,8 +26,10 @@ import {
   learningOperations,
   workspaces,
   plannedSessions,
+  preferences,
   scopes,
 } from '../db/schema';
+import { zonedParts } from '../../shared/contracts/planner';
 import { hash, lockCourse } from './materials';
 import { bumpPlanner } from './planning';
 import { getCourse } from './workspace';
@@ -694,6 +696,7 @@ export async function finalizeRun(
   });
   const questions = answered.map(({ question, result }) => ({ question, result }));
   const set = await ownSet(tx, run.workspaceId, run.setId);
+  const plannedSessionId = run.plannedSessionId ?? (await matchingSession(tx, run, scope?.topicId));
   const snapshot: LearningAttempt = {
     id: crypto.randomUUID(),
     runId: run.id,
@@ -706,7 +709,7 @@ export async function finalizeRun(
     questions,
     ...attemptTotals(questions.map(q => q.result)),
     exam: run.exam,
-    plannedSessionId: run.plannedSessionId ?? undefined,
+    plannedSessionId: plannedSessionId ?? undefined,
     remediatesAttemptId: set.remediatesAttemptId ?? undefined,
     ...(run.exam ? { finish } : {}),
   };
@@ -723,7 +726,7 @@ export async function finalizeRun(
     .update(learningRuns)
     .set({ revision: run.revision + 1, state: 'submitted', completedAt })
     .where(eq(learningRuns.id, run.id));
-  if (run.plannedSessionId) {
+  if (plannedSessionId) {
     const [planned] = await tx
       .select()
       .from(plannedSessions)
@@ -731,7 +734,7 @@ export async function finalizeRun(
         and(
           eq(plannedSessions.workspaceId, run.workspaceId),
           eq(plannedSessions.courseId, run.courseId),
-          eq(plannedSessions.id, run.plannedSessionId),
+          eq(plannedSessions.id, plannedSessionId),
         ),
       )
       .for('update');
@@ -750,6 +753,38 @@ export async function finalizeRun(
         .where(eq(plannedSessions.id, planned.id));
   }
   await bumpPlanner(tx, run.workspaceId);
+}
+/**
+ * A run started outside the plan still does today's planned session for the same work: the
+ * course, the kind of activity, and the run's topic, or any topic when the session names none.
+ */
+async function matchingSession(
+  tx: Transaction,
+  run: typeof learningRuns.$inferSelect,
+  topicId: string | null | undefined,
+) {
+  const [prefs] = await tx
+    .select({ timezone: preferences.timezone })
+    .from(preferences)
+    .where(eq(preferences.workspaceId, run.workspaceId));
+  const today = zonedParts(new Date(), prefs?.timezone ?? 'UTC').date;
+  const rows = await tx
+    .select()
+    .from(plannedSessions)
+    .where(
+      and(
+        eq(plannedSessions.workspaceId, run.workspaceId),
+        eq(plannedSessions.courseId, run.courseId),
+        eq(plannedSessions.date, today),
+      ),
+    );
+  const kinds = run.exam ? ['exam'] : ['practice', 'flashcards', 'review'];
+  const match = rows
+    .map(r => r.content)
+    .filter(s => s.status === 'planned' && !s.completedBy && kinds.includes(s.activity))
+    .sort((a, b) => a.startMinutes - b.startMinutes)
+    .find(s => (topicId ? s.topicIds.includes(topicId) : false) || s.topicIds.length === 0);
+  return match?.id;
 }
 export async function reconcileRun(tx: Transaction, run: typeof learningRuns.$inferSelect) {
   if (run.state !== 'active' || !run.exam) return run;
