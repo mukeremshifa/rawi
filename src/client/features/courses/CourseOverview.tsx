@@ -23,7 +23,7 @@ import {
 import type { Course } from '@shared/contracts/workspace';
 import type { CorrectionResult, OutlineCorrection, OutlineTopic, OutlineView } from '@shared/contracts/outline';
 
-import { DueLabel, MODE_LABEL, VERSION_STATUS_LABEL, formatRelative } from '@/components/domain';
+import { DueLabel, MODE_LABEL, VERSION_STATUS_LABEL, formatRelative, formatRelativeInline } from '@/components/domain';
 import { Page, PageHeader, Section } from '@/components/layout';
 import { ErrorState, LoadingState, PageLoading } from '@/components/states';
 import { useConfirm } from '@/components/ui/alert-dialog';
@@ -49,7 +49,7 @@ import {
 } from '@/components/ui/dropdown-menu';
 import { Field, FieldError } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
-import type { ProgressData } from '@/features/progress/parts';
+import { lastStudied, type ProgressData } from '@/features/progress/parts';
 import { STATE_LABEL, studyPlan, topicPath, type PlanTopic, type StudyPlan } from '@/features/study/plan';
 import { CountMeter, HabitWeek, TopicMark } from '@/features/study/parts';
 import { useTopicPractice } from '@/features/study/practise';
@@ -273,6 +273,7 @@ export function CourseOverview() {
             <OutlineSection
               view={view}
               plan={plan}
+              evidence={row.evidence}
               onView={next => {
                 outline.setData(next);
                 void data.refetch();
@@ -625,10 +626,12 @@ function MaterialsTarget({ courseId }: { courseId: string }) {
 function OutlineSection({
   view,
   plan,
+  evidence,
   onView,
 }: {
   view: OutlineView;
   plan: StudyPlan;
+  evidence: ProgressData['evidence'];
   onView: (view: OutlineView) => void;
 }) {
   const save = useSave();
@@ -683,6 +686,8 @@ function OutlineSection({
     const topic = item.topic;
     const index = position.get(topic.id)!;
     const current = topic.id === currentId;
+    // The same reading of "last studied" as My learning: the later of a finished attempt and a marked answer.
+    const last = lastStudied(evidence.find(e => e.topicId === topic.id)?.lastWorkedAt, item.mastery?.lastDay);
     return (
       <li key={topic.id} className="relative flex gap-snug pb-gutter last:pb-0">
         {/* The path: a line from this mark down to the next one. */}
@@ -721,16 +726,7 @@ function OutlineSection({
                 {current && <span className="text-primary-text font-medium">Up next</span>}
                 <span>{STATE_LABEL[item.state]}</span>
                 {item.due && <span className="text-warning-text">Due for review</span>}
-                {item.mastery?.lastDay && item.mastery.daysSince !== null && (
-                  <span>
-                    Studied{' '}
-                    {item.mastery.daysSince === 0
-                      ? 'today'
-                      : item.mastery.daysSince === 1
-                        ? 'yesterday'
-                        : `${item.mastery.daysSince} days ago`}
-                  </span>
-                )}
+                {last && <span>Studied {formatRelativeInline(last)}</span>}
                 {!item.readable && <span>Nothing to read yet</span>}
               </span>
             </div>
