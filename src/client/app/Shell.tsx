@@ -24,6 +24,7 @@ const SECTION: Record<string, string> = {
   exams: 'Exams',
   tutor: 'Tutor',
   map: 'Knowledge map',
+  glossary: 'Glossary',
 };
 
 /** Breadcrumbs the shell can work out from the path alone. */

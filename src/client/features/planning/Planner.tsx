@@ -283,7 +283,10 @@ export function Planner() {
               <ul className="mt-2 flex flex-col gap-1.5">
                 {shown.proposal.unscheduled.map((u, i) => (
                   <li key={i}>
-                    <span className="font-medium">{u.title}.</span>{' '}
+                    <span className="font-medium">
+                      {u.title}
+                      {/[.?!]$/.test(u.title) ? '' : '.'}
+                    </span>{' '}
                     <span className="text-muted-foreground">{u.reason}</span>
                   </li>
                 ))}

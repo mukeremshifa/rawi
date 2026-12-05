@@ -281,6 +281,7 @@ function Goals({
       { id: `goal-${g.id}-${status}`, invalidate: [agentKey] },
     );
   const today = planner?.today;
+  const upcoming = planner?.assessments.filter(a => a.date && today && a.date >= today).length ?? 0;
   return (
     <section aria-labelledby="agent-goals" className="flex flex-col gap-base">
       <div className="flex flex-col gap-1">
@@ -294,7 +295,11 @@ function Goals({
       {adding && planner && <GoalForm planner={planner} onDone={() => setAdding(false)} />}
       {!active.length ? (
         !adding && (
-          <p className="text-muted-foreground text-sm">No goals yet. Add one, such as a midterm and its date.</p>
+          <p className="text-muted-foreground text-sm">
+            {upcoming
+              ? `No goals yet. Rawi makes goals of your ${upcoming === 1 ? 'dated assessment' : `${upcoming} dated assessments`} on its next check, or you can add one now.`
+              : 'No goals yet. Add one, such as a midterm and its date.'}
+          </p>
         )
       ) : (
         <ul className="divide-y border-y">

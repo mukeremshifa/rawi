@@ -8,6 +8,7 @@ import {
   FileTextIcon,
   GraduationCapIcon,
   HomeIcon,
+  LanguagesIcon,
   LayersIcon,
   ListChecksIcon,
   ListTreeIcon,
@@ -112,6 +113,10 @@ export function CommandMenu({
             <CommandItem onSelect={() => go(`/course/${course.id}/tutor`)}>
               <MessageSquareIcon />
               Tutor
+            </CommandItem>
+            <CommandItem onSelect={() => go(`/course/${course.id}/glossary`)}>
+              <LanguagesIcon />
+              Glossary
             </CommandItem>
           </CommandGroup>
         )}
