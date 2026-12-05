@@ -136,6 +136,8 @@ export const runWriteInput = writeInput.extend({ answers: answerBatch, position:
 export const transitionInput = writeInput.extend({
   itemId: uuid,
   action: z.enum(['check', 'reveal', 'hint', 'language']),
+  /** Answers not saved yet, saved first in the same request, so checking a fresh answer is one round trip. */
+  answers: answerBatch.optional(),
 });
 export const pageQuery = z.strictObject({
   cursor: uuid.optional(),
