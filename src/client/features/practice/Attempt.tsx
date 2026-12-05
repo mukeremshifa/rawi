@@ -34,7 +34,12 @@ export function AttemptReview() {
   usePageMeta({
     courseId: data.data?.courseId,
     crumbs: data.data
-      ? [{ label: 'Practice', to: `/course/${data.data.courseId}/practice` }, { label: data.data.title }]
+      ? [
+          data.data.exam
+            ? { label: 'Exams', to: `/course/${data.data.courseId}/exams` }
+            : { label: 'Practice', to: `/course/${data.data.courseId}/practice` },
+          { label: data.data.title },
+        ]
       : undefined,
   });
   if (data.isPending)
