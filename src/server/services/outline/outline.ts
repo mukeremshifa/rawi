@@ -88,7 +88,7 @@ export async function outlineView(db: Db, workspaceId: string, courseId: string)
   const links = liveLinksFrom(r.links, courseSectionsFrom(r.sections));
   const places = readingPlacesFrom(links);
   const titles = new Map(links.map(l => [l.section.materialId, l.section.title]));
-  const buildsOn = topicDependencies(links, r.requires);
+  const buildsOn = topicDependencies(links, r.requires, new Map(rows.map((t, i) => [t.id, i])));
   const material = course.syllabusMaterialId
     ? materialDetailFrom({
         material: r.syllabus,
@@ -130,24 +130,47 @@ export async function outlineView(db: Db, workspaceId: string, courseId: string)
 
 /**
  * Which topics each topic builds on: a section of the topic requires a section that introduces or
- * covers another topic, read from the material. Mentions do not count.
+ * covers another topic, read from the material. Mentions do not count. A link that would make a
+ * topic build, through others, on itself is left out, so the order stays readable. Links that
+ * follow the course's topic order are kept first, so a loop loses its backward link.
  */
 function topicDependencies(
   links: Awaited<ReturnType<typeof liveLinks>>,
   requires: { sectionId: string; requiresId: string }[],
+  order: Map<string, number>,
 ) {
   const topicsOf = new Map<string, Set<string>>();
   for (const l of links)
     if (l.depth !== 'mentions') topicsOf.set(l.section.id, (topicsOf.get(l.section.id) ?? new Set()).add(l.topicId));
   const out = new Map<string, string[]>();
-  for (const r of requires) {
-    for (const topic of topicsOf.get(r.sectionId) ?? []) {
-      for (const earlier of topicsOf.get(r.requiresId) ?? []) {
-        if (earlier === topic || topicsOf.get(r.sectionId)!.has(earlier)) continue;
-        const list = out.get(topic) ?? [];
-        if (!list.includes(earlier)) out.set(topic, [...list, earlier]);
-      }
+  /** Whether `from` already builds on `to`, directly or through other topics. */
+  const reaches = (from: string, to: string) => {
+    const seen = new Set<string>();
+    const stack = [from];
+    while (stack.length) {
+      const t = stack.pop()!;
+      if (t === to) return true;
+      if (seen.has(t)) continue;
+      seen.add(t);
+      stack.push(...(out.get(t) ?? []));
     }
+    return false;
+  };
+  const edges: [topic: string, earlier: string][] = [];
+  for (const r of requires)
+    for (const topic of topicsOf.get(r.sectionId) ?? [])
+      for (const earlier of topicsOf.get(r.requiresId) ?? [])
+        if (earlier !== topic && !topicsOf.get(r.sectionId)!.has(earlier)) edges.push([topic, earlier]);
+  const at = (id: string) => order.get(id) ?? order.size;
+  const backward = ([topic, earlier]: [string, string]) => (at(earlier) < at(topic) ? 0 : 1);
+  edges.sort(
+    (a, b) =>
+      backward(a) - backward(b) || at(a[0]) - at(b[0]) || at(a[1]) - at(b[1]) || a.join().localeCompare(b.join()),
+  );
+  for (const [topic, earlier] of edges) {
+    const list = out.get(topic) ?? [];
+    if (list.includes(earlier) || reaches(earlier, topic)) continue;
+    out.set(topic, [...list, earlier]);
   }
   return out;
 }
