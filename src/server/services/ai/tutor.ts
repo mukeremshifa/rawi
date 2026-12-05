@@ -51,7 +51,7 @@ import { localISO } from '../../../shared/domain/planner';
 import { draw, type Weighted } from '../questions/bank';
 import { scopeSections } from '../scopes';
 
-export const TUTOR_PROMPT_VERSION = 'tutor-v6';
+export const TUTOR_PROMPT_VERSION = 'tutor-v7';
 /** Turns sent verbatim. Older turns travel as a short summary. */
 const RECENT_TURNS = 6;
 /** Characters of scope digest, prerequisite context and learner state. Passages have their own budget. */
@@ -206,6 +206,10 @@ export const tutorTask: Task<TutorInput, string> = {
         : '',
       `Current stage: ${i.stage}`,
       `Instruction for this turn: ${ACTION_NOTE[i.action]}${i.note ? ` ${i.note}` : ''}`,
+      // Earlier turns are in English, so the language is restated beside the message, or the reply follows them.
+      i.replyIn && i.replyIn !== i.language
+        ? `Write this reply in ${i.replyIn === 'ar' ? 'Arabic' : i.replyIn}, following rule 14, even though earlier turns are in English.`
+        : '',
       `<student_message>\n${escapeTags(i.message)}\n</student_message>`,
     ]
       .filter(Boolean)
