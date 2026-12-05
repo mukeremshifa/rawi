@@ -277,6 +277,8 @@ interface Candidate {
   materialId?: string;
   /** Stable across regenerations, so a re-plan replaces rather than duplicates. */
   key: string;
+  /** A topic with nothing to study yet. Reported, never booked into study time. */
+  setup?: boolean;
 }
 
 export interface PlanInputs {
@@ -415,6 +417,7 @@ function candidates(input: PlanInputs): Candidate[] {
           reason: NO_CONTENT_REASON,
           weight: Math.max(1, weight - 40),
           key: `gen-${course.id}-setup-${topic.id}`,
+          setup: true,
         });
         continue;
       }
@@ -613,149 +616,201 @@ export function planWeek(input: PlanInputs, options: PlanOptions = {}): PlanProp
 
   /** Sessions placed so far, so the next placement sees them as busy. */
   const busy = () => [...standing, ...placed];
+  /** The longest free block left in the given days. */
+  const longestFree = (days: string[]) =>
+    Math.max(
+      0,
+      ...days.flatMap(d => freeSlots(availability, d, busy(), blocked).map(s => s.endMinutes - s.startMinutes)),
+    );
+
+  /* Topics with nothing to study are reported once, not booked as sessions that open onto nothing. */
+  const setup = pool.filter(c => c.setup);
+  const work = pool.filter(c => !c.setup);
+  for (const c of setup)
+    unscheduled.push({ courseId: c.courseId, title: c.title, minutes: c.minutes, reason: NO_CONTENT_REASON });
 
   /*
-   * One session per course per day, at most.
+   * A week whose remaining free time is all in blocks shorter than any session, such as ten
+   * minutes left on a Saturday night, has no room at all. Saying so once beats listing every
+   * piece of work as not fitting, with reasons about deadlines that are not the problem.
+   */
+  const shortest = Math.min(...work.map(c => c.minutes));
+  const noRoom = work.length > 0 && longestFree(plannableDates) < shortest;
+
+  /*
+   * Spread each course across the week.
    *
    * Without this the highest-weighted course takes every slot on the first
    * available evening, which is technically the ranking working correctly and
-   * is not how anyone studies. Spreading contact across days is worth more than
-   * strictly honouring the ordering.
+   * is not how anyone studies. So the first pass allows one session per course
+   * per day, which gives every course its share of the week. Work held back only
+   * by that rule gets a second pass over the time still free, on the days where
+   * its course has the fewest sessions. A hard cap alone left free evenings empty
+   * for a student with one course while work was reported as not fitting.
    */
   const perCoursePerDay = new Map<string, number>();
+  const deferred: Candidate[] = [];
 
-  for (const candidate of pool) {
-    if (candidate.topicIds.some(t => alreadyCovered.has(`${candidate.activity}:${t}`))) {
-      continue;
-    }
+  for (const capped of [true, false])
+    for (const candidate of capped ? (noRoom ? [] : work) : deferred) {
+      if (candidate.topicIds.some(t => alreadyCovered.has(`${candidate.activity}:${t}`))) {
+        continue;
+      }
 
-    /*
-     * The reasons below are deliberately distinct.
-     *
-     * "No time left in the week", "the deadline has passed", "this course
-     * already has a session every day it could use" and "the reserve was
-     * reached" are four different problems with four different fixes, and
-     * collapsing them into one sentence tells the student to do the wrong
-     * thing. So placement records *why* it stopped rather than reporting the
-     * last thing it tried.
-     */
-    const decline = (reason: string) => {
-      unscheduled.push({
-        courseId: candidate.courseId,
-        title: candidate.title,
-        minutes: candidate.minutes,
-        reason,
-      });
-    };
+      /*
+       * The reasons below are deliberately distinct.
+       *
+       * "No time left in the week", "the deadline has passed", "this course
+       * already has a session every day it could use" and "the reserve was
+       * reached" are four different problems with four different fixes, and
+       * collapsing them into one sentence tells the student to do the wrong
+       * thing. So placement records *why* it stopped rather than reporting the
+       * last thing it tried.
+       */
+      const decline = (reason: string) => {
+        unscheduled.push({
+          courseId: candidate.courseId,
+          title: candidate.title,
+          minutes: candidate.minutes,
+          reason,
+        });
+      };
 
-    /* Days this candidate could use at all: in the week, not in the past, and
+      /* Days this candidate could use at all: in the week, not in the past, and
        not after its deadline. */
-    const cutoff = candidate.cutoff;
-    const eligibleDates = plannableDates.filter(d => !cutoff || d <= cutoff.date);
+      const cutoff = candidate.cutoff;
+      const eligibleDates = plannableDates.filter(d => !cutoff || d <= cutoff.date);
 
-    if (cutoff && eligibleDates.length === 0) {
-      decline(
-        `${candidate.cutoffTitle ?? 'The assessment this prepares for'} ${
-          cutoff.date < today ? 'has already passed' : 'starts before this week has any free day'
-        }, so this could not be placed before it.`,
-      );
-      continue;
-    }
-
-    if (minutesPlanned >= budget) {
-      decline(
-        `The plan had already filled ${minutesPlanned} of the ${minutesAvailable} free minutes this week. It stops at ${Math.round(
-          (options.fillRatio ?? 0.8) * 100,
-        )}% of your availability rather than booking every slot, so the week keeps some slack.`,
-      );
-      continue;
-    }
-
-    let slotted = false;
-    /* Which obstacle was hit most often, for an honest reason. */
-    let hitDayCap = false;
-    let hitCutoffTime = false;
-
-    for (const date of eligibleDates) {
-      const dayKey = `${candidate.courseId}:${date}`;
-      if ((perCoursePerDay.get(dayKey) ?? 0) >= 1) {
-        hitDayCap = true;
+      if (cutoff && eligibleDates.length === 0) {
+        decline(
+          `${candidate.cutoffTitle ?? 'The assessment this prepares for'} ${
+            cutoff.date < today ? 'has already passed' : 'starts before this week has any free day'
+          }, so this could not be placed before it.`,
+        );
         continue;
       }
 
-      /* On the cutoff's own day, the work must also *end* before the deadline
-         minute, not merely start on the right date. */
-      const latestEnd = cutoff && date === cutoff.date ? cutoff.minutes : Number.POSITIVE_INFINITY;
+      if (minutesPlanned >= budget) {
+        decline(
+          `The plan had already filled ${minutesPlanned} of the ${minutesAvailable} free minutes this week. It stops at ${Math.round(
+            (options.fillRatio ?? 0.8) * 100,
+          )}% of your availability rather than booking every slot, so the week keeps some slack.`,
+        );
+        continue;
+      }
 
-      const slot = freeSlots(availability, date, busy(), blocked).find(
-        s => s.endMinutes - s.startMinutes >= candidate.minutes && s.startMinutes + candidate.minutes <= latestEnd,
-      );
-      if (!slot) {
-        if (
-          latestEnd !== Number.POSITIVE_INFINITY &&
-          freeSlots(availability, date, busy(), blocked).some(s => s.endMinutes - s.startMinutes >= candidate.minutes)
-        ) {
-          hitCutoffTime = true;
+      let slotted = false;
+      /* Which obstacle was hit, for an honest reason. */
+      let hitCutoffTime = false;
+      let hitDayCap = false;
+      const load = (date: string) => perCoursePerDay.get(`${candidate.courseId}:${date}`) ?? 0;
+
+      for (const date of [...eligibleDates].sort((a, b) => load(a) - load(b) || a.localeCompare(b))) {
+        const dayKey = `${candidate.courseId}:${date}`;
+        if (capped && load(date) >= 1) {
+          hitDayCap = true;
+          continue;
         }
+
+        /* On the cutoff's own day, the work must also *end* before the deadline
+         minute, not merely start on the right date. */
+        const latestEnd = cutoff && date === cutoff.date ? cutoff.minutes : Number.POSITIVE_INFINITY;
+
+        const slot = freeSlots(availability, date, busy(), blocked).find(
+          s => s.endMinutes - s.startMinutes >= candidate.minutes && s.startMinutes + candidate.minutes <= latestEnd,
+        );
+        if (!slot) {
+          if (
+            latestEnd !== Number.POSITIVE_INFINITY &&
+            freeSlots(availability, date, busy(), blocked).some(s => s.endMinutes - s.startMinutes >= candidate.minutes)
+          ) {
+            hitCutoffTime = true;
+          }
+          continue;
+        }
+
+        placed.push({
+          id: `${candidate.key}-${date}`,
+          courseId: candidate.courseId,
+          date,
+          startMinutes: slot.startMinutes,
+          durationMinutes: candidate.minutes,
+          title: candidate.title,
+          activity: candidate.activity,
+          topicIds: candidate.topicIds,
+          ...(candidate.assessmentId ? { assessmentId: candidate.assessmentId } : {}),
+          link: linkFor(candidate),
+          status: 'planned',
+          generated: true,
+          reason: candidate.reason,
+          createdAt: new Date().toISOString(),
+        });
+
+        perCoursePerDay.set(dayKey, (perCoursePerDay.get(dayKey) ?? 0) + 1);
+        minutesPlanned += candidate.minutes;
+        for (const t of candidate.topicIds) {
+          alreadyCovered.add(`${candidate.activity}:${t}`);
+        }
+        slotted = true;
+        break;
+      }
+
+      if (slotted) continue;
+      if (capped && hitDayCap) {
+        deferred.push(candidate);
         continue;
       }
 
-      placed.push({
-        id: `${candidate.key}-${date}`,
-        courseId: candidate.courseId,
-        date,
-        startMinutes: slot.startMinutes,
-        durationMinutes: candidate.minutes,
-        title: candidate.title,
-        activity: candidate.activity,
-        topicIds: candidate.topicIds,
-        ...(candidate.assessmentId ? { assessmentId: candidate.assessmentId } : {}),
-        link: linkFor(candidate),
-        status: 'planned',
-        generated: true,
-        reason: candidate.reason,
-        createdAt: new Date().toISOString(),
-      });
-
-      perCoursePerDay.set(dayKey, (perCoursePerDay.get(dayKey) ?? 0) + 1);
-      minutesPlanned += candidate.minutes;
-      for (const t of candidate.topicIds) {
-        alreadyCovered.add(`${candidate.activity}:${t}`);
+      if (hitCutoffTime) {
+        decline(
+          `Every free block before ${candidate.cutoffTitle ?? 'the assessment'} starts is too late in the day to finish ${candidate.minutes} minutes beforehand.`,
+        );
+      } else if (cutoff && longestFree(plannableDates) >= candidate.minutes) {
+        /* The deadline is the obstacle only when the week still has room after it. */
+        decline(
+          `No free block of ${candidate.minutes} minutes remains before ${candidate.cutoffTitle ?? 'the assessment'}.`,
+        );
+      } else {
+        decline(`No free block of ${candidate.minutes} minutes remains in this week.`);
       }
-      slotted = true;
-      break;
     }
 
-    if (slotted) continue;
-
-    if (minutesAvailable === 0) {
-      decline('No study availability is set for the remaining days of this week.');
-    } else if (hitCutoffTime) {
-      decline(
-        `Every free block before ${candidate.cutoffTitle ?? 'the assessment'} starts is too late in the day to finish ${candidate.minutes} minutes beforehand.`,
-      );
-    } else if (cutoff) {
-      decline(
-        `No free block of ${candidate.minutes} minutes remains before ${
-          candidate.cutoffTitle ?? 'the assessment'
-        }${hitDayCap ? ', and this course already has a session on every day that would still count' : ''}.`,
-      );
-    } else if (hitDayCap) {
-      decline(
-        `This course already has a session on every day of the week that has room. The plan keeps to one session per course per day so that study is spread out.`,
-      );
-    } else {
-      decline(`No free block of ${candidate.minutes} minutes remains in this week.`);
-    }
-  }
-
+  const unfit = unscheduled.length - setup.length;
   if (minutesAvailable === 0) {
     notes.push(
       'There is no availability left in this week, so nothing could be scheduled. Set your weekly availability in the planner and try again.',
     );
-  } else if (unscheduled.length > 0) {
+  } else if (noRoom) {
     notes.push(
-      `${unscheduled.length} ${unscheduled.length === 1 ? 'piece' : 'pieces'} of work did not fit. They are listed below rather than squeezed in.`,
+      `Only ${minutesAvailable} free ${minutesAvailable === 1 ? 'minute is' : 'minutes are'} left this week, in blocks shorter than a ${shortest}-minute session. Plan next week instead.`,
+    );
+  } else if (unfit > 0) {
+    notes.push(
+      `${unfit} ${unfit === 1 ? 'piece' : 'pieces'} of work did not fit. They are listed below rather than squeezed in.`,
+    );
+  }
+  if (setup.length > 0) {
+    notes.push(
+      `${setup.length} ${setup.length === 1 ? 'topic has' : 'topics have'} nothing to study yet, so ${
+        setup.length === 1 ? 'it was' : 'they were'
+      } left out of the plan. Add material or questions for ${setup.length === 1 ? 'it' : 'them'} first.`,
+    );
+  }
+
+  /*
+   * An assessment this week that the plan cannot prepare for. One with only a date is prepared
+   * for by the day before, so a quiz on Monday has no time in a week that starts on Monday.
+   * Saying so, with the fix, beats leaving it out without a word.
+   */
+  for (const a of input.assessments) {
+    if (!dates.includes(a.date) || a.date < today) continue;
+    if (!input.courses.some(c => c.id === a.courseId && !c.archived)) continue;
+    const cutoff = preparationCutoff(a);
+    if (plannableDates.some(d => d <= cutoff.date)) continue;
+    notes.push(
+      a.time
+        ? `${a.title} starts before this week has any free time to prepare for it.`
+        : `${a.title} has a date but no start time, so the plan prepares for it by the day before, which falls outside this week. Add its start time to plan study on the day itself.`,
     );
   }
 
