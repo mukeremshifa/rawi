@@ -38,9 +38,13 @@ export function QuestionFeedback({
     <div className="flex flex-col gap-gutter">
       <div className="text-muted-foreground flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
         <OutcomeBadge outcome={attempt.outcome} />
-        <span className="tabular">
-          {attempt.marksAwarded} of {attempt.marksAvailable} {attempt.marksAvailable === 1 ? 'mark' : 'marks'}
-        </span>
+        {question.format === 'flashcard' || question.format === 'self-check' ? (
+          <span>Marked by you</span>
+        ) : (
+          <span className="tabular">
+            {attempt.marksAwarded} of {attempt.marksAvailable} {attempt.marksAvailable === 1 ? 'mark' : 'marks'}
+          </span>
+        )}
         <span aria-hidden>·</span>
         <span>{FORMAT_LABEL[question.format]}</span>
         {attempt.usedHint && (
@@ -223,9 +227,14 @@ function AnswerReview({
             </div>
           )}
           <p className="text-muted-foreground text-sm">
-            You rated your recall{' '}
-            <span className="text-foreground font-medium">{rating ? RATING_LABEL[rating] : 'not at all'}</span>.
-            Self-rated, so it counts separately from marked answers.
+            {rating ? (
+              <>
+                You rated your recall <span className="text-foreground font-medium">{RATING_LABEL[rating]}</span>.
+                Self-rated, so it counts separately from marked answers.
+              </>
+            ) : (
+              'Not rated.'
+            )}
           </p>
         </div>
       );

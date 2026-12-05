@@ -97,7 +97,13 @@ export function AttemptReview() {
             {a.questions.filter(q => q.result.outcome === 'correct').length} of {a.questions.length} correct
           </span>
           <span className="text-muted-foreground tabular text-sm">
-            {a.questions.filter(q => q.question.format === 'flashcard' || q.question.format === 'self-check').length}{' '}
+            {
+              a.questions.filter(
+                q =>
+                  q.result.response.kind === 'self-rating' ||
+                  (q.result.response.kind === 'self-check' && !!q.result.response.mark),
+              ).length
+            }{' '}
             marked by you
           </span>
         </div>
@@ -136,6 +142,9 @@ export function AttemptReview() {
             <div className="flex flex-col gap-1.5">
               <span className="text-muted-foreground tabular text-sm">Question {n + 1}</span>
               <h2 className="font-serif text-lg leading-snug">{question.prompt}</h2>
+              {question.format === 'cloze' && question.template && (
+                <p className="font-serif text-md leading-relaxed">{question.template}</p>
+              )}
             </div>
             {a.flashcardReview?.firstRatings[question.id] && (
               <p className="text-muted-foreground text-sm">
