@@ -3,7 +3,7 @@ import { STAGE_ORDER } from './tutor';
 
 /**
  * The end-of-session summary, built from what actually happened: the stages
- * reached and the student's own turns.
+ * reached, the student's own turns and the questions they answered in the session.
  */
 
 export function summariseTutorTurns(session: {
@@ -14,6 +14,7 @@ export function summariseTutorTurns(session: {
   stage: TutorStage;
   stages: TutorStage[];
   studentTurns: number;
+  checks?: { prompt: string; right: boolean }[];
 }) {
   const stages = new Set(session.stages);
   stages.add(session.stage);
@@ -27,11 +28,23 @@ export function summariseTutorTurns(session: {
   if (stages.has('apply')) covered.push('Applied it to something new');
   const turns = session.studentTurns;
   if (turns > 0) covered.push(`${turns} of your own ${turns === 1 ? 'turn' : 'turns'}`);
+  const checks = session.checks ?? [];
+  if (checks.length) {
+    const right = checks.filter(c => c.right).length;
+    covered.push(
+      `Answered ${checks.length} ${checks.length === 1 ? 'question' : 'questions'}, ${right || 'none'} right`,
+    );
+  }
+  const revisit = checks
+    .filter(c => !c.right)
+    .map(c => c.prompt)
+    .filter(Boolean)
+    .slice(0, 3);
 
   const nextStep =
     session.courseId && session.scopeId && stageReached !== 'orient'
       ? { label: 'Practise this now', to: `/course/${session.courseId}/practice?scopeId=${session.scopeId}` }
       : { label: 'Keep going in this session', to: `/tutor/${session.id}` };
 
-  return { covered, stageReached, nextStep };
+  return { covered, revisit, stageReached, nextStep };
 }
