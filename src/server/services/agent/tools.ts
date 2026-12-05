@@ -2,7 +2,8 @@ import { and, eq, sql } from 'drizzle-orm';
 import type { BackendBindings } from '../../config';
 import type { SocketDb } from '../../db/client';
 import { courses, preferences } from '../../db/schema';
-import type { Decision } from '../../../shared/domain/agent';
+import { dayName, type Decision } from '../../../shared/domain/agent';
+import { ensureScope } from '../scopes';
 import { MODEL_FORMATS } from '../questions/bank';
 import { topUp } from '../questions/practice';
 import { applyProposal, propose } from '../planning';
@@ -36,7 +37,7 @@ const tools: Record<Decision['tool'], Tool> = {
   async set_goal(_env, db, workspaceId, _ids, d) {
     const input = d.input as { assessmentId: string; title: string; date: string };
     const goal = await makeGoal(db, workspaceId, d.courseId!, input, 'syllabus');
-    return done(`Goal set: ${goal.title}${goal.date ? ` on ${goal.date}` : ''}.`);
+    return done(`Goal set: ${goal.title}${goal.date ? ` on ${dayName(goal.date)}` : ''}.`);
   },
   async close_goal(_env, db, workspaceId, _ids, d) {
     await setGoalStatus(db, workspaceId, (d.input as { goalId: string }).goalId, 'done');
@@ -58,7 +59,11 @@ const tools: Record<Decision['tool'], Tool> = {
     );
   },
   async prepare_questions(env, db, workspaceId, ids, d) {
-    const { scopeId } = d.input as { scopeId: string };
+    const input = d.input as { scopeId?: string; assessmentId?: string };
+    // An assessment that became a goal earlier in this run is reached through its own scope.
+    const scopeId =
+      input.scopeId ??
+      (await ensureScope(db, workspaceId, d.courseId!, { kind: 'assessment', assessmentId: input.assessmentId! })).id;
     const written = await topUp(env, db, workspaceId, d.courseId!, scopeId, ['multiple-choice', ...MODEL_FORMATS], {
       operationId: ids.actionId,
     });
@@ -81,7 +86,7 @@ const tools: Record<Decision['tool'], Tool> = {
       : skipped('The course materials define no terms yet.');
   },
   async schedule_check(_env, _db, _workspaceId, _ids, d) {
-    return done(`Reminder set for ${(d.input as { date: string }).date}.`);
+    return done(`Reminder set for ${dayName((d.input as { date: string }).date)}.`);
   },
   async send_reminder() {
     return done('Shown in your reminders.');
