@@ -314,6 +314,7 @@ export function Run() {
   const r = record.data;
   const topicBack = returnPath(from, r.courseId);
   const exitTo = topicBack ?? `/course/${r.courseId}/${r.exam ? 'exams' : 'practice'}`;
+  const exitLabel = topicBack ? 'Exit to the topic' : r.exam ? 'Exit to exams' : 'Exit to practice';
   if (r.state === 'active' && !item && r.pendingItems > 0) {
     return (
       <div className="mx-auto max-w-2xl px-4 py-16">
@@ -353,9 +354,9 @@ export function Run() {
         <div className="grid h-14 grid-cols-[1fr_auto_1fr] items-center gap-snug px-3 sm:px-gutter">
           <div className="flex min-w-0 items-center">
             <Button asChild variant="ghost" size="sm" className="text-muted-foreground">
-              <Link to={exitTo} aria-label={topicBack ? 'Exit to the topic' : 'Exit to practice'}>
+              <Link to={exitTo} aria-label={exitLabel}>
                 <XIcon />
-                <span className="hidden sm:inline">{topicBack ? 'Exit to the topic' : 'Exit to practice'}</span>
+                <span className="hidden sm:inline">{exitLabel}</span>
               </Link>
             </Button>
           </div>

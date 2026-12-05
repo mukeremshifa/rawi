@@ -138,10 +138,10 @@ export function Practice() {
   const drop = async (r: { id: string; title: string; revision: number; answered: number }) => {
     if (
       !(await confirm({
-        title: `Drop ${r.title}?`,
+        title: 'Drop this run?',
         description: r.answered
-          ? 'The run and its unsubmitted answers are removed. Answers you already checked stay in your learning record.'
-          : 'The run is removed. You can start a new one at any time.',
+          ? `${r.title} and its unsubmitted answers are removed. Answers you already checked stay in your learning record.`
+          : `${r.title} is removed. You can start a new run at any time.`,
         confirmLabel: 'Drop run',
         destructive: true,
       }))
