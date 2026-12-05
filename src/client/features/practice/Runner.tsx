@@ -243,7 +243,8 @@ export function Run() {
     if (ok) saveAnswers(true);
   };
 
-  // 1 to 9 choose an option or rating. Enter checks, then moves on.
+  // 1 to 9 choose an option or rating. Enter checks, then moves on, also from
+  // a one-line answer box or the choice just picked.
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement;
@@ -251,13 +252,17 @@ export function Run() {
         e.metaKey ||
         e.ctrlKey ||
         e.altKey ||
-        target.closest('input, textarea, [role=dialog], [role=listbox], [contenteditable]')
+        e.isComposing ||
+        target.closest('textarea, [role=dialog], [role=listbox], [role=combobox], [contenteditable]')
       )
         return;
+      const typing = target.closest('input');
+      const onChoice = target.closest('[data-choices] > button');
       if (/^[1-9]$/.test(e.key)) {
+        if (typing) return;
         const buttons = document.querySelectorAll<HTMLButtonElement>('main [data-choices] > button');
         buttons[Number(e.key) - 1]?.click();
-      } else if (e.key === 'Enter' && !target.closest('button, a')) {
+      } else if (e.key === 'Enter' && (onChoice || !target.closest('button, a'))) {
         e.preventDefault();
         if (canCheck && item && answered(responseOf(item))) {
           if (!queued && !(blocked && !dirty)) act('check');
