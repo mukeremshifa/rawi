@@ -17,7 +17,9 @@ import { versionBlocks } from '../outline/sections';
 import { allot, spreadFormats } from './allot';
 import { buildAll, type Built, type Fact } from './build';
 import { checkTemplate, variant } from './numeric';
-import { compareTask, numericTask, selfCheckTask, solveTask, stemTask, type SectionInput } from './tasks';
+import { blankTask, compareTask, numericTask, selfCheckTask, solveTask, stemTask, type SectionInput } from './tasks';
+import { detectLanguage } from '../knowledge/language';
+import { blankForm } from '../../../shared/domain/marking';
 import type { NumericTemplate } from './types';
 
 /**
@@ -281,6 +283,83 @@ export async function ensureBuilt(tx: Transaction, scope: Scope, list: SectionCo
       .where(eq(bankItems.id, r.id));
   for (let i = 0; i < rows.length; i += 200) await tx.insert(bankItems).values(rows.slice(i, i + 200));
   return rows.length;
+}
+
+/** Built fill-in blanks among these ids whose blank no reader has checked yet. */
+export async function uncheckedBlanks(db: SocketDb | Transaction, workspaceId: string, ids: string[]) {
+  if (!ids.length) return [];
+  const rows = await db
+    .select({ id: bankItems.id })
+    .from(bankItems)
+    .where(
+      and(
+        eq(bankItems.workspaceId, workspaceId),
+        inArray(bankItems.id, ids),
+        eq(bankItems.format, 'cloze'),
+        eq(bankItems.origin, 'built'),
+        sql`${bankItems.verification}->'blanks' is null`,
+      ),
+    );
+  return rows.map(r => r.id);
+}
+
+/**
+ * A reader lists the other fair answers to built fill-in blanks, and they are accepted from then
+ * on, also in a run already under way, since a run reads its questions from the bank. A blank
+ * that could fairly hold something else entirely is retired, so later sets leave it out.
+ */
+export async function checkBlanks(env: BackendBindings, ctx: CallContext, workspaceId: string, ids: string[]) {
+  const { db } = ctx;
+  if (!ids.length) return;
+  const rows = await db
+    .select()
+    .from(bankItems)
+    .where(and(eq(bankItems.workspaceId, workspaceId), inArray(bankItems.id, ids)));
+  const single = rows.filter(r => r.content.template && r.content.blanks?.length === 1 && r.content.source);
+  if (!single.length) return;
+  const byVersion = new Map<string, Awaited<ReturnType<typeof versionBlocks>>>();
+  for (const v of new Set(single.map(r => r.content.source!.versionId)))
+    byVersion.set(v, await versionBlocks(db, workspaceId, v));
+  const items = single.flatMap(r => {
+    const blocks = byVersion.get(r.content.source!.versionId) ?? [];
+    const cited = new Set(r.content.source!.blockIds);
+    const source = blocks
+      .filter(b => cited.has(b.id) && b.type !== 'heading')
+      .map(b => blockMarkdown(b).trim())
+      .join('\n\n')
+      .slice(0, 4000);
+    return source ? [{ id: r.id, sentence: r.content.template!, answer: r.content.blanks![0]![0]!, source }] : [];
+  });
+  if (!items.length) return;
+  const checked = await run(env, ctx, blankTask, {
+    language: detectLanguage(
+      items
+        .map(i => i.source)
+        .join(' ')
+        .slice(0, 3000),
+    ),
+    items,
+  });
+  for (const r of single) {
+    const v = checked.value.verdicts.find(x => x.id === r.id);
+    if (!v) continue;
+    const accepted = r.content.blanks![0]!;
+    const known = new Set(accepted.map(blankForm));
+    const added = v.alternatives
+      .map(a => a.trim())
+      .filter(a => a && a.split(/\s+/).length <= 5 && !known.has(blankForm(a)) && known.add(blankForm(a)));
+    await db
+      .update(bankItems)
+      .set({
+        content: added.length ? { ...r.content, blanks: [[...accepted, ...added]] } : r.content,
+        verification: {
+          ...(r.verification ?? { rules: [] }),
+          blanks: { route: checked.route.id, alternatives: added, ambiguous: v.ambiguous },
+        },
+        ...(v.ambiguous ? { state: 'retired' as const } : {}),
+      })
+      .where(eq(bankItems.id, r.id));
+  }
 }
 
 /* ── Drawing ─────────────────────────────────────────────────────────────── */
@@ -668,6 +747,10 @@ async function writeChoices(
       reject('unanswerable');
       continue;
     }
+    if (!v.selfContained) {
+      reject('needs_context');
+      continue;
+    }
     if (v.ambiguity.trim() || v.correctOptions.length !== 1) {
       reject('ambiguous');
       continue;
@@ -699,8 +782,9 @@ async function writeChoices(
       'generated',
       served.route.model,
     );
+    const hint = c.stem.hint?.trim();
     accepted.push(
-      row(scope, c.p.ctx, content, {
+      row(scope, c.p.ctx, hint ? { ...content, hint } : content, {
         verification: {
           rules: ['stem', 'distractors'],
           solver: { route: solved.route.id, agreed: true, reason: v.solution.slice(0, 300) },
@@ -800,6 +884,10 @@ async function writeNumeric(
       reject('unchecked');
       continue;
     }
+    if (!v.selfContained) {
+      reject('needs_context');
+      continue;
+    }
     // One of them must agree with the computed answer within a hundredth.
     if (!got.some(n => Math.abs(n - c.v.answer) <= Math.max(c.v.tolerance, Math.abs(c.v.answer) * 0.01))) {
       reject('answer_disagrees');
@@ -882,6 +970,10 @@ async function writeSelfChecks(
     const v = solved.value.verdicts.find(x => x.id === c.id);
     if (!v?.answerable || v.ambiguity.trim()) {
       reject(v ? 'unanswerable' : 'unchecked');
+      return false;
+    }
+    if (!v.selfContained) {
+      reject('needs_context');
       return false;
     }
     return true;
