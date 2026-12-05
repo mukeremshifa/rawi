@@ -33,13 +33,13 @@ const STATUS = {
   skipped: { label: 'Nothing to do', variant: 'neutral' },
   failed: { label: 'Did not finish', variant: 'danger' },
 } as const;
-/** "Today, 14:20" within the week, a date further back. */
-const when = (iso: string) => {
-  const time = new Intl.DateTimeFormat(undefined, { timeStyle: 'short' }).format(new Date(iso));
+/** "Today, 14:20" within the week, a date further back. In the workspace timezone, as the planner shows. */
+const when = (iso: string, timeZone?: string) => {
+  const time = new Intl.DateTimeFormat(undefined, { timeStyle: 'short', timeZone }).format(new Date(iso));
   const day = formatRelative(iso);
   return /^(Today|Yesterday|\d+ days ago)$/.test(day)
     ? `${day}, ${time}`
-    : new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(iso));
+    : new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short', timeZone }).format(new Date(iso));
 };
 
 /** What Rawi did and why: the agent's goals, and every step it took with its reason, outcome and cost. */
@@ -102,7 +102,13 @@ export function Agent() {
           ) : (
             <ol className="flex flex-col">
               {runs.map((r, i) => (
-                <RunItem key={r.id} run={r} last={i === runs.length - 1} courseName={courseName} />
+                <RunItem
+                  key={r.id}
+                  run={r}
+                  last={i === runs.length - 1}
+                  courseName={courseName}
+                  timeZone={planner.data?.timezone}
+                />
               ))}
             </ol>
           )}
@@ -156,10 +162,12 @@ function RunItem({
   run,
   last,
   courseName,
+  timeZone,
 }: {
   run: AgentRun;
   last: boolean;
   courseName: (id: string | null) => string;
+  timeZone?: string;
 }) {
   const [open, setOpen] = useState(false);
   const shown = open ? run.actions : run.actions.filter(a => a.status !== 'skipped');
@@ -195,12 +203,12 @@ function RunItem({
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm" title={quiet ? looked : undefined}>
           {quiet ? (
             <span className="text-muted-foreground">
-              {when(run.startedAt)} · {TRIGGER[run.trigger]} ·{' '}
+              {when(run.startedAt, timeZone)} · {TRIGGER[run.trigger]} ·{' '}
               {run.state === 'failed' ? 'Did not finish' : 'Nothing to do'}
             </span>
           ) : (
             <>
-              <span className="font-medium">{when(run.startedAt)}</span>
+              <span className="font-medium">{when(run.startedAt, timeZone)}</span>
               <Badge>{TRIGGER[run.trigger]}</Badge>
             </>
           )}
