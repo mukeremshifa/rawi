@@ -11,7 +11,14 @@ import type {
   SessionActivity,
   AssessmentType,
 } from '@shared/domain/types';
-import { addDays, formatMinutes as clock, weekDates, weekStart, windowsForDate } from '@shared/domain/planner';
+import {
+  addDays,
+  formatMinutes as clock,
+  replacedByPlan,
+  weekDates,
+  weekStart,
+  windowsForDate,
+} from '@shared/domain/planner';
 
 import { ACTIVITY_LABEL, ASSESSMENT_LABEL, DueLabel, SESSION_STATUS_LABEL } from '@/components/domain';
 import { MEDIA_DESKTOP, Page, PageHeader, Section, useMediaQuery } from '@/components/layout';
@@ -124,6 +131,9 @@ export function Planner() {
   const active = r.courses.filter(c => !c.archived);
   const saved = r.savedProposal && r.savedProposal.proposal.weekStart === monday ? r.savedProposal : null;
   const shown = proposal ?? (reviewing ? saved : null);
+  // A proposal that adds nothing and replaces nothing would apply as a no-op.
+  const changes =
+    !!shown && (shown.proposal.sessions.length > 0 || replacedByPlan(r.sessions, shown.proposal, r.today).length > 0);
   const propose = () =>
     save.run<{ id: string; proposal: PlanProposal }>(
       { path: '/v1/planner/proposals', body: { operationId: crypto.randomUUID(), weekStart: monday } },
@@ -225,7 +235,11 @@ export function Planner() {
       {shown && (
         <Section
           title="Proposed plan"
-          description={`${shown.proposal.minutesPlanned} of ${shown.proposal.minutesAvailable} available minutes. Nothing changes until you apply it.`}
+          description={
+            changes
+              ? `${shown.proposal.minutesPlanned} of ${shown.proposal.minutesAvailable} available minutes. Nothing changes until you apply it.`
+              : 'This plan adds no sessions, so there is nothing to apply.'
+          }
           actions={
             <>
               <Button
@@ -237,7 +251,7 @@ export function Planner() {
               >
                 Close
               </Button>
-              <Button loading={save.busy} onClick={() => apply(shown.id)}>
+              <Button loading={save.busy} disabled={!changes} onClick={() => apply(shown.id)}>
                 Apply plan
               </Button>
             </>
@@ -263,8 +277,8 @@ export function Planner() {
           {shown.proposal.unscheduled.length > 0 && (
             <details className="text-sm">
               <summary className="text-muted-foreground cursor-pointer">
-                {shown.proposal.unscheduled.length} {shown.proposal.unscheduled.length === 1 ? 'item' : 'items'} didn't
-                fit
+                {shown.proposal.unscheduled.length} {shown.proposal.unscheduled.length === 1 ? 'item' : 'items'} not
+                planned
               </summary>
               <ul className="mt-2 flex flex-col gap-1.5">
                 {shown.proposal.unscheduled.map((u, i) => (
@@ -995,6 +1009,12 @@ function AssessmentSheet({
   );
 }
 
+/** Two hours from six in the evening, or after the day's last hours when it has some. */
+const laterHours = (day: { startMinutes: number; endMinutes: number }[]) => {
+  const start = Math.min(1380, Math.max(18 * 60, ...day.map(w => w.endMinutes)));
+  return { startMinutes: start, endMinutes: Math.min(1440, start + 120) };
+};
+
 /** Study hours: weekly windows, one-off exceptions and a preferred session length. */
 function AvailabilitySheet({ row, save, onClose }: { row: Data; save: Save; onClose: () => void }) {
   const initial = useMemo(() => structuredClone(row.availability) as Availability, [row.availability]);
@@ -1007,10 +1027,22 @@ function AvailabilitySheet({ row, save, onClose }: { row: Data; save: Save; onCl
     setV(x => ({ ...x, windows: x.windows.map(w => (w.id === id ? { ...w, ...patch } : w)) }));
   const setException = (id: string, patch: Partial<Availability['exceptions'][number]>) =>
     setV(x => ({ ...x, exceptions: x.exceptions.map(e => (e.id === id ? { ...e, ...patch } : e)) }));
+  /** Hours on one day that overlap, which includes the same hours entered twice. */
+  const overlapping = (list: { startMinutes: number; endMinutes: number }[]) =>
+    [...list]
+      .sort((a, b) => a.startMinutes - b.startMinutes)
+      .some((w, i, all) => i > 0 && w.startMinutes < all[i - 1]!.endMinutes);
+  const overlap =
+    [0, 1, 2, 3, 4, 5, 6].some(d => overlapping(v.windows.filter(w => w.day === d))) ||
+    v.exceptions.some(e => overlapping(e.windows));
   const bad =
+    overlap ||
     v.windows.some(w => w.endMinutes <= w.startMinutes) ||
     v.exceptions.some(e => e.windows.some(w => w.endMinutes <= w.startMinutes)) ||
     new Set(v.exceptions.map(e => e.date)).size !== v.exceptions.length;
+  /* New hours go on the first day of the week that has none, so adding a row never repeats one.
+     When every day has hours, they follow Monday's last ones. */
+  const freeDay = ([1, 2, 3, 4, 5, 6, 0] as const).find(d => !v.windows.some(w => w.day === d));
   const submit = () =>
     save.run(
       {
@@ -1096,7 +1128,11 @@ function AvailabilitySheet({ row, save, onClose }: { row: Data; save: Save; onCl
                     ...v,
                     windows: [
                       ...v.windows,
-                      { id: crypto.randomUUID(), day: 1, startMinutes: 18 * 60, endMinutes: 20 * 60 },
+                      {
+                        id: crypto.randomUUID(),
+                        day: freeDay ?? 1,
+                        ...laterHours(v.windows.filter(w => w.day === (freeDay ?? 1))),
+                      },
                     ],
                   })
                 }
@@ -1164,9 +1200,7 @@ function AvailabilitySheet({ row, save, onClose }: { row: Data; save: Save; onCl
                     variant="ghost"
                     size="sm"
                     className="self-start"
-                    onClick={() =>
-                      setException(e.id, { windows: [...e.windows, { startMinutes: 18 * 60, endMinutes: 20 * 60 }] })
-                    }
+                    onClick={() => setException(e.id, { windows: [...e.windows, laterHours(e.windows)] })}
                   >
                     <PlusIcon />
                     Add hours
@@ -1193,7 +1227,11 @@ function AvailabilitySheet({ row, save, onClose }: { row: Data; save: Save; onCl
             </FieldSet>
           </fieldset>
           {bad && (
-            <FieldError>Each end time must be after its start, and each exception needs its own date.</FieldError>
+            <FieldError>
+              {overlap
+                ? 'Some hours overlap on the same day. Change or remove one of them.'
+                : 'Each end time must be after its start, and each exception needs its own date.'}
+            </FieldError>
           )}
           {save.error && (
             <FieldError>
