@@ -414,7 +414,7 @@ function NewSessionDialog({
                 value={title}
                 disabled={!!body.current}
                 onChange={e => setTitle(e.target.value)}
-                placeholder="Why the encomienda was not a land grant"
+                placeholder="What you want to understand, in a few words"
               />
             </Field>
             <Field
@@ -456,7 +456,7 @@ type Write = { path: string; method: string; body: { operationId: string } & Rec
  */
 export function Tutor() {
   const { id = '' } = useParams();
-  const { user } = useAccount();
+  const { user, preferences } = useAccount();
   const confirm = useConfirm();
   // A new session arrives with its detail, so it is not read again straight away.
   const data = useApi<TutorDetail>(`/v1/tutor/${id}`, { staleTime: 5_000 });
@@ -984,7 +984,7 @@ export function Tutor() {
                     loading={asking}
                     disabled={(!text.trim() && !pending.current) || (!!live && !asking)}
                   >
-                    {pending.current && !asking ? (
+                    {pending.current?.path.endsWith('/ask') && !asking ? (
                       'Retry'
                     ) : (
                       <>
@@ -1038,7 +1038,9 @@ export function Tutor() {
               <SheetBody>
                 <p className="text-muted-foreground text-sm">
                   Reached: {STAGE_LABEL[d.summary.stageReached]}
-                  {d.nextReview ? ` · Next review: ${formatDueDate(d.nextReview)}` : ''}
+                  {d.nextReview
+                    ? ` · Next review: ${formatDueDate(d.nextReview, new Date(), preferences.timezone)}`
+                    : ''}
                 </p>
                 <ul className="flex list-disc flex-col gap-1.5 pl-5 font-serif text-md">
                   {d.summary.covered.map(line => (
