@@ -85,8 +85,11 @@ export function finishTutorText(
   const statements = sentences.filter(s => !s.trim().endsWith('?') && s.split(/\s+/).length >= 6);
   const covered = statements.filter(s => passages.some(p => support(s, p.text) >= SENTENCE_SUPPORT)).length;
   const share = statements.length ? covered / statements.length : 0;
+  // Retrieval can find nothing for the question while the reply still rests on the session's
+  // anchor passages. Kept citations or a real share of covered statements outweigh that verdict.
+  const usedPassages = citations.length > 0 || share >= 0.3;
   const grounding: Grounding | undefined =
-    verdict === 'absent'
+    verdict === 'absent' && !usedPassages
       ? 'insufficient'
       : verdict === 'conversational'
         ? undefined
