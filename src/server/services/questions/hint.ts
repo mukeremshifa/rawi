@@ -1,14 +1,20 @@
 import type { Question } from '../../../shared/domain/types';
 
 /**
- * A hint for a question that is not marked yet, built from the question itself for its format.
- * It never states the accepted answer: a cloze says how each missing term or number is shaped,
- * multiple choice rules out wrong options until two are left, and a numeric question gives the
+ * A hint for a question that is not marked yet. A hint written with the question points to the
+ * idea it turns on, and is used when it names no answer. Otherwise it is built from the question
+ * for its format, and never states the accepted answer: a cloze says how each missing term or
+ * number is shaped, multiple choice rules out one wrong option, and a numeric question gives the
  * method without the value. Ordering and matching give one part of the answer, never all of it.
  * The same question always gets the same hint, since a run is read again on every visit.
  * Flashcards and self-checks are marked by the student and have none.
  */
 export function hintFor(q: Question): string | null {
+  const written = q.hint?.trim();
+  if (written && q.format !== 'flashcard' && q.format !== 'self-check') {
+    const answers = [...(q.blanks?.flat() ?? []), ...(q.correctIndices ?? []).map(i => q.options?.[i] ?? '')];
+    if (!answers.some(a => says(written, a))) return written;
+  }
   switch (q.format) {
     case 'cloze':
       return guard(cloze(q), q.blanks?.flat() ?? []);
@@ -76,7 +82,7 @@ function cloze(q: Question) {
   return shapes.map((s, i) => `Blank ${i + 1} ${s.shape}.`).join(' ');
 }
 
-/** Rules out wrong options, chosen by the question's id, until two options are left. */
+/** Rules out one wrong option, chosen by the question's id, so the choice still takes thought. */
 function choice(q: Question) {
   const options = q.options ?? [];
   const key = q.correctIndices?.[0];
@@ -85,7 +91,7 @@ function choice(q: Question) {
   const out = options
     .filter((o, i) => i !== key && !says(o, right))
     .sort((a, b) => seed(`${q.id}${a}`) - seed(`${q.id}${b}`))
-    .slice(0, Math.max(0, options.length - 2))
+    .slice(0, options.length > 2 ? 1 : 0)
     .map(o => `"${o}"`);
   if (!out.length) return FALLBACK;
   return `It is not ${out.length === 1 ? out[0] : `${out.slice(0, -1).join(', ')} or ${out.at(-1)}`}.`;

@@ -9,7 +9,7 @@ import { attribute, DATA_RULE, escapeTags, house, parsed, schemaOf } from '../..
  * sees the key. Code builds multiple choice where facts allow it, and the second reader judges
  * the wrong answers a model writes.
  */
-export const QUESTIONS_PROMPT_VERSION = 'questions-v2';
+export const QUESTIONS_PROMPT_VERSION = 'questions-v3';
 
 export interface SectionInput {
   key: string;
@@ -27,6 +27,7 @@ const sectionsXml = (sections: SectionInput[]) =>
 const common = (language: Language) => [
   'Each question is answerable from its own section alone and tests understanding, not wording.',
   'Do not mention "the passage", "the text" or "the section": the student will not see it while answering.',
+  'The student sees only the question. When it rests on a case, a study, a worked example, a table or a result from the material, the question itself describes the setup it needs, such as who was compared and how. Never refer to a number, a group or a finding the question has not described, and never state the result the question asks for.',
   DATA_RULE,
   house(language),
 ];
@@ -51,6 +52,11 @@ const stemSchema = z.object({
         ),
       difficulty: z.enum(['recall', 'reasoning']),
       explanation: z.string().describe('One or two sentences on why the answer is right, from the section'),
+      hint: z
+        .string()
+        .describe(
+          'One sentence that points the student toward the idea the question turns on, such as what to ask themselves, without naming the answer or ruling options in or out',
+        ),
     }),
   ),
 });
@@ -191,6 +197,11 @@ const solveSchema = z.object({
           'For multiple choice, the number of every wrong option a student could rule out without knowing the material, for example because it is a different kind of thing from the question. Empty otherwise.',
         ),
       ambiguity: z.string().describe('Why the question could fairly be read two ways, or empty'),
+      selfContained: z
+        .boolean()
+        .describe(
+          'A student who studied the topic but cannot see this source can tell what the question is about. False when it refers to a specific case, study, example, number or result that it does not itself describe, such as "the example" or "the study", or when it already states the answer it asks for',
+        ),
     }),
   ),
 });
@@ -217,6 +228,7 @@ export const solveTask: Task<{ language: Language; items: SolveItem[] }, Solved>
       'You answer practice questions using only the source text given with each one.',
       'Solve each question yourself. For multiple choice, judge every option on its own against the source. For a calculation, work it out and give the number.',
       'Say if the source does not settle the answer, or if the question could fairly be read two ways.',
+      'The student will not see the source. Judge whether the question still makes sense without it, and whether it gives its own answer away.',
       DATA_RULE,
       house(i.language),
     ].join('\n'),
@@ -279,5 +291,65 @@ export const compareTask: Task<{ language: Language; items: CompareItem[] }, z.i
   check: (r, i) => {
     const v = parsed(compareSchema, r.json);
     return v && i.items.every(q => v.verdicts.some(o => o.id === q.id)) ? v : null;
+  },
+};
+
+/* ── Fill-in blanks ──────────────────────────────────────────────────────── */
+
+const blankSchema = z.object({
+  verdicts: z.array(
+    z.object({
+      id: z.string(),
+      alternatives: z
+        .array(z.string())
+        .describe(
+          'Other answers that name the same thing and that a student who understood the material could fairly write in the blank: a synonym, a fuller or shorter name, or another term the source uses for it. At most five words each. Empty when there are none',
+        ),
+      ambiguous: z
+        .boolean()
+        .describe(
+          'The sentence does not point to one thing, so a student who knows the material could fairly fill it with something different in meaning',
+        ),
+    }),
+  ),
+});
+export type BlankVerdicts = z.infer<typeof blankSchema>;
+export interface BlankItem {
+  id: string;
+  sentence: string;
+  answer: string;
+  source: string;
+}
+
+/**
+ * Fill-in blanks are built by code from the material's own wording, so only that wording would be
+ * accepted. A reader lists the other fair ways to fill each blank, which are accepted too, and
+ * says when a blank could fairly hold something else entirely.
+ */
+export const blankTask: Task<{ language: Language; items: BlankItem[] }, BlankVerdicts> = {
+  name: 'questions.blanks',
+  promptVersion: QUESTIONS_PROMPT_VERSION,
+  temperature: 0,
+  needs: { skill: 'check', data: 'institution', lane: 'interactive', maxOutput: 1500, cache: 'none' },
+  language: i => i.language,
+  build: i => ({
+    system: [
+      'You review fill-in-the-blank questions for a university student. Each has a sentence with ___ for the blank, the answer the material uses, and the source.',
+      'List the other answers that name the same thing and that the source supports. Leave out anything that names a different thing, however close.',
+      'Say when the sentence could fairly be completed with something different in meaning.',
+      DATA_RULE,
+      house(i.language),
+    ].join('\n'),
+    prompt: i.items
+      .map(
+        q =>
+          `<item id="${q.id}">\nSentence: ${escapeTags(q.sentence)}\nAnswer: ${escapeTags(q.answer)}\n<document>${escapeTags(q.source)}</document>\n</item>`,
+      )
+      .join('\n'),
+    schema: schemaOf(blankSchema),
+  }),
+  check: (r, i) => {
+    const v = parsed(blankSchema, r.json);
+    return v && i.items.some(q => v.verdicts.some(o => o.id === q.id)) ? v : null;
   },
 };

@@ -131,6 +131,8 @@ export interface Question {
   numeric?: { value: number; tolerance: number; unit?: string };
   /** Shown after marking, for every format. */
   explanation: string;
+  /** A nudge toward the idea the question turns on, written with it. Never names the answer. */
+  hint?: string;
   source?: SourceRef;
   /** Set on questions a model wrote. Authored questions have none. */
   provenance?: QuestionProvenance;

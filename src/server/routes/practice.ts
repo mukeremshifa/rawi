@@ -24,8 +24,9 @@ practiceRoutes.post('/courses/:id/practice', async c => {
     uuid.parse(c.req.param('id')),
     await jsonInput(c, practiceInput),
   );
-  // Questions still to write are written after the response, and join the run as they pass.
-  if (run.pendingItems > 0) later(c, { kind: 'fill', workspaceId: c.get('workspaceId'), runId: run.id });
+  // Questions still to write, and new fill-in blanks to check, are handled after the response. A
+  // run with neither has no queued operation, and the job returns after one read.
+  later(c, { kind: 'fill', workspaceId: c.get('workspaceId'), runId: run.id });
   return c.json(run);
 });
 practiceRoutes.get('/courses/:id/sets', async c => {

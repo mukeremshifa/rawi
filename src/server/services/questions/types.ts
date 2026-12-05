@@ -22,4 +22,6 @@ export interface ItemVerification {
   solver?: { route: string; agreed: boolean; reason: string };
   /** For a written multiple-choice item, the kind of thing its answer is, so later stems can borrow it as a wrong answer. */
   answerType?: string;
+  /** For a built fill-in blank, what a reader found: other fair answers, now accepted, and whether it was ambiguous. */
+  blanks?: { route: string; alternatives: string[]; ambiguous: boolean };
 }

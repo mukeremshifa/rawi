@@ -8,7 +8,16 @@ import { budget, type CallContext } from '../../ai/engine';
 import type { practiceInput, VersionedQuestion } from '../../../shared/contracts/learning';
 import type { ExamConfig, QuestionFormat } from '../../../shared/domain/types';
 import { variant } from './numeric';
-import { draw, generate, MODEL_FORMATS, drawBudget, type Shortfall, type Weighted } from './bank';
+import {
+  checkBlanks,
+  draw,
+  generate,
+  MODEL_FORMATS,
+  drawBudget,
+  uncheckedBlanks,
+  type Shortfall,
+  type Weighted,
+} from './bank';
 import { QUESTIONS_PROMPT_VERSION } from './tasks';
 import { resolveScope } from '../scopes';
 import { courseSections } from '../knowledge/course';
@@ -42,6 +51,12 @@ export async function practise(
     const owned = { workspaceId, courseId };
     const { items, shortfall } = await draw(tx, owned, scope.sections, input.formats, input.count, input.difficulty);
     const pending = shortfall.reduce((n, s) => n + s.count, 0);
+    // Built fill-in blanks no reader has checked get their fair alternatives in the background.
+    const blanks = await uncheckedBlanks(
+      tx,
+      workspaceId,
+      items.filter(q => q.format === 'cloze' && q.origin === 'built').map(q => q.id),
+    );
     if (!items.length && !pending)
       throw new ApiError(
         409,
@@ -79,7 +94,7 @@ export async function practise(
       scopeId: scope.row.id,
       pendingItems: pending,
     });
-    if (pending)
+    if (pending || blanks.length)
       await tx.insert(aiOperations).values({
         id: crypto.randomUUID(),
         workspaceId,
@@ -87,7 +102,7 @@ export async function practise(
         targetId: input.runId,
         task: 'generate',
         fingerprint: input.operationId,
-        input: { shortfall },
+        input: { shortfall, blanks },
         state: 'queued',
         promptVersion: QUESTIONS_PROMPT_VERSION,
       });
@@ -120,8 +135,10 @@ export async function fillRun(env: BackendBindings, workspaceId: string, runId: 
     if (!op) return;
     const [run] = await db.select().from(learningRuns).where(eq(learningRuns.id, runId));
     if (!run) return;
-    const shortfall = (op.input as { shortfall: Shortfall[] }).shortfall;
+    const { shortfall, blanks = [] } = op.input as { shortfall: Shortfall[]; blanks?: string[] };
     const ctx: CallContext = { db, workspaceId, operationId: op.id, budget: drawBudget() };
+    // Quick, and the student may reach these first, so the blanks go before any writing.
+    await checkBlanks(env, ctx, workspaceId, blanks).catch(() => undefined);
     let added = 0;
     const append = async (rows: (typeof bankItems.$inferInsert)[]) =>
       transaction(db, async tx => {
@@ -182,7 +199,7 @@ export async function fillRun(env: BackendBindings, workspaceId: string, runId: 
         updatedAt: new Date(),
       })
       .where(eq(aiOperations.id, op.id));
-    if (run.scopeId)
+    if (run.scopeId && shortfall.length)
       await topUp(env, db, workspaceId, run.courseId, run.scopeId, [...new Set(shortfall.map(s => s.format))]).catch(
         () => undefined,
       );

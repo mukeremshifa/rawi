@@ -59,6 +59,25 @@ function markNumber(question: Question, answer: AnswerValue) {
   return { outcome: (ok ? 'correct' : 'incorrect') as Outcome, fraction: ok ? 1 : 0 };
 }
 
+/**
+ * A blank's answer as compared: case, punctuation, spacing, a leading article and a plural "s" do
+ * not change what was meant. Digits keep their decimal point, so 2.5 never matches 25.
+ */
+export function blankForm(text: string) {
+  return text
+    .toLowerCase()
+    .normalize('NFKC')
+    .replace(/[^\p{L}\p{N}.,%]+/gu, ' ')
+    .replace(/(?<!\d)[.,]|[.,](?!\d)/g, ' ')
+    .replace(/(\d),(\d)/g, '$1.$2')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/^(the|a|an) /, '')
+    .split(' ')
+    .map(w => (w.length > 3 && /[^s]s$/.test(w) ? w.slice(0, -1) : w))
+    .join(' ');
+}
+
 function markBlanks(question: Question, answer: AnswerValue) {
   if (answer.kind !== 'blanks') return { outcome: 'skipped' as Outcome, fraction: 0 };
   const keys = question.blanks ?? [];
@@ -69,8 +88,8 @@ function markBlanks(question: Question, answer: AnswerValue) {
 
   let hits = 0;
   keys.forEach((accepted, i) => {
-    const given = (answer.values[i] ?? '').trim().toLowerCase();
-    if (given && accepted.some(a => a.trim().toLowerCase() === given)) hits += 1;
+    const given = blankForm(answer.values[i] ?? '');
+    if (given && accepted.some(a => blankForm(a) === given)) hits += 1;
   });
   const fraction = hits / keys.length;
   const outcome: Outcome = fraction === 1 ? 'correct' : fraction === 0 ? 'incorrect' : 'partial';
