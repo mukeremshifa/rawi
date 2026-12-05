@@ -175,9 +175,10 @@ export function formatMinutes(minutes: number): string {
 }
 
 /** A date label that leads with today/tomorrow, for deadlines. */
-export function formatDueDate(iso: string, now: Date = new Date()): string {
+/** `timezone` is the workspace's, so a date the server worked out in it is compared with the same day. */
+export function formatDueDate(iso: string, now: Date = new Date(), timezone?: string): string {
   const days = Math.round(
-    (new Date(`${iso}T12:00:00`).getTime() - new Date(`${localISO(now)}T12:00:00`).getTime()) / 86_400_000,
+    (new Date(`${iso}T12:00:00`).getTime() - new Date(`${localISO(now, timezone)}T12:00:00`).getTime()) / 86_400_000,
   );
   if (days === 0) return 'Today';
   if (days === 1) return 'Tomorrow';
