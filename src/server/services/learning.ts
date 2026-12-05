@@ -672,7 +672,15 @@ export async function activeRuns(db: Db, workspaceId: string, courseId: string, 
   await getCourse(db, workspaceId, courseId);
   // The questions a tutor session posed live in the session, not among runs to resume.
   const rows = await db
-    .select({ id: learningRuns.id, title: learningRuns.title, startedAt: learningRuns.startedAt })
+    .select({
+      id: learningRuns.id,
+      title: learningRuns.title,
+      startedAt: learningRuns.startedAt,
+      revision: learningRuns.revision,
+      exam: sql<boolean>`${learningRuns.exam} is not null`,
+      total: sql<number>`(select count(*)::int from ${setItems} where ${setItems.setId} = ${learningRuns.setId})`,
+      answered: sql<number>`(select count(*)::int from ${runAnswers} where ${runAnswers.runId} = ${learningRuns.id})`,
+    })
     .from(learningRuns)
     .innerJoin(learningSets, eq(learningSets.id, learningRuns.setId))
     .where(
@@ -687,6 +695,16 @@ export async function activeRuns(db: Db, workspaceId: string, courseId: string, 
     .orderBy(asc(learningRuns.id))
     .limit(limit + 1);
   return { runs: rows.slice(0, limit), nextCursor: rows.length > limit ? rows[limit - 1]!.id : null };
+}
+
+/** Drops an unfinished run and its saved answers. Answers already marked stay in the learning record. */
+export async function dropRun(db: SocketDb, workspaceId: string, id: string, input: z.infer<typeof writeInput>) {
+  return operation(db, workspaceId, input.operationId, { action: 'drop-run', id, input }, async tx => {
+    const run = await ownRun(tx, workspaceId, id);
+    if (run.state !== 'active' || run.revision !== input.expectedRevision) throw conflict();
+    await tx.delete(learningRuns).where(and(eq(learningRuns.workspaceId, workspaceId), eq(learningRuns.id, id)));
+    return { id, courseId: run.courseId };
+  });
 }
 
 export async function finalizeRun(
