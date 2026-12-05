@@ -53,6 +53,24 @@ const Tutor = lazy(() => import('@/features/tutor/Tutor').then(m => ({ default: 
 // The component gallery never ships: the import is dropped from production builds.
 const Kit = import.meta.env.DEV ? lazy(() => import('@/features/dev/Kit')) : null;
 
+/** Whether this device was signed in last time, so a returning student sees the app frame while the account loads. */
+const SIGNED_IN = 'rawi:signed-in';
+function rememberSignedIn(on: boolean) {
+  try {
+    if (on) localStorage.setItem(SIGNED_IN, '1');
+    else localStorage.removeItem(SIGNED_IN);
+  } catch {
+    /* Storage can be unavailable. The hint only changes what shows while loading. */
+  }
+}
+function wasSignedIn() {
+  try {
+    return localStorage.getItem(SIGNED_IN) === '1';
+  } catch {
+    return false;
+  }
+}
+
 export function App() {
   const [me, setMe] = useState<Me | null>(null);
   const [state, setState] = useState<'checking' | 'authenticated' | 'unauthenticated' | 'unavailable'>('checking');
@@ -79,6 +97,7 @@ export function App() {
     queryClient.clear();
     currentAccount.current = null;
     setMe(null);
+    rememberSignedIn(false);
     setState('unauthenticated');
     setError('');
   }, []);
@@ -97,6 +116,7 @@ export function App() {
       checkedAt.current = Date.now();
       currentAccount.current = account;
       setMe(account);
+      rememberSignedIn(true);
       setState('authenticated');
       setError('');
       channel.current?.postMessage({ type: 'identity', id: account.user.id });
@@ -260,7 +280,8 @@ export function App() {
     (new URLSearchParams(location.search).has('error')
       ? 'Google sign-in was cancelled or did not finish. Please try again.'
       : '');
-  if (state === 'checking' && !me) return <CheckingScreen />;
+  // A visitor who was never signed in on this device sees a blank page, not the app's frame, until the landing page.
+  if (state === 'checking' && !me) return location.pathname === '/' && !wasSignedIn() ? null : <CheckingScreen />;
   if (!me)
     return state === 'unavailable' ? (
       <UnavailableScreen busy={busy} error={error} onRetry={() => void refresh()} />
