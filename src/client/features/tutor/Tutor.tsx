@@ -1045,6 +1045,16 @@ export function Tutor() {
                     <li key={line}>{line}</li>
                   ))}
                 </ul>
+                {d.summary.revisit.length > 0 && (
+                  <div className="flex flex-col gap-1.5">
+                    <span className="text-sm font-medium">Worth another look</span>
+                    <ul className="flex list-disc flex-col gap-1.5 pl-5 font-serif text-md">
+                      {d.summary.revisit.map(prompt => (
+                        <li key={prompt}>{prompt}</li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
                 <p className="text-muted-foreground text-sm">
                   {s.completedLearning
                     ? 'Counts as tutored study, which is assisted work.'

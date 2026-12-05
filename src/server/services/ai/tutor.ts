@@ -40,7 +40,7 @@ import type { AnswerReview, QuestionFormat, TutorStage } from '../../../shared/d
 import { answerKey, responseText } from '../../../shared/domain/answer-review';
 import { toQuestionAttempt } from '../../../shared/domain/marking';
 import { finishTutorText, plainDashes } from '../../../shared/domain/tutor-output';
-import { stageFrom } from '../../../shared/domain/tutor';
+import { nextStage, stageFrom } from '../../../shared/domain/tutor';
 import { resolveQuery, retrieve, type Passage, type Verdict } from '../knowledge/retrieve';
 import { courseSections, courseSectionsFrom, courseSectionsRead, type CourseSection } from '../knowledge/course';
 import { liveLinksFrom, liveLinksRead } from '../outline/links';
@@ -51,7 +51,7 @@ import { localISO } from '../../../shared/domain/planner';
 import { draw, type Weighted } from '../questions/bank';
 import { scopeSections } from '../scopes';
 
-export const TUTOR_PROMPT_VERSION = 'tutor-v7';
+export const TUTOR_PROMPT_VERSION = 'tutor-v8';
 /** Turns sent verbatim. Older turns travel as a short summary. */
 const RECENT_TURNS = 6;
 /** Characters of scope digest, prerequisite context and learner state. Passages have their own budget. */
@@ -96,6 +96,15 @@ interface TutorInput {
   /** The student's first language, when the reply explains in it. Passages are quoted in the course's language. */
   replyIn?: Language;
 }
+
+const STAGE_NOTE: Record<TutorStage, string> = {
+  orient: 'Find out what the student already knows about it.',
+  understand: 'Explain one idea with an example.',
+  recall: 'Ask the student to retrieve an idea in their own words.',
+  reason: 'Ask why or how something holds.',
+  apply: 'Give a new case to work through.',
+  reflect: 'Help the student sum up what they learned.',
+};
 
 const ACTION_NOTE: Record<Action, string> = {
   message: 'Respond to what the student wrote.',
@@ -155,9 +164,11 @@ export const tutorTask: Task<TutorInput, string> = {
       '11. When the student is working on a scope, keep to it. When a passage comes from outside it, say so in one short clause and name where it is. Never pretend the answer is in the scope.',
       '12. When the student seems ready, suggest practising the scope with questions.',
       '13. Write a formula as LaTeX between single dollar signs, such as $\\bar{x}$. Put a longer formula on its own line between $$ signs.',
+      '14. Never ask again a question the student has just answered correctly. Move on to the next idea, a harder case, or why it holds.',
+      '15. Work out any calculation, or any claim about how a quantity changes, from the passage before you state it. When you are not sure, say only what the passage states.',
       ...(i.replyIn && i.replyIn !== i.language
         ? [
-            `14. Explain in ${i.replyIn === 'ar' ? 'Arabic' : i.replyIn} for a student who studies in English. When you rely on a passage, quote its key wording exactly in English, in quotation marks, then explain it, and cite it as usual. Keep each technical term in English the first time, with its translation after it in brackets. Keep formulas and symbols as written. Any question you ask the student to answer is in English, because their checks and exams are in English.`,
+            `16. Explain in ${i.replyIn === 'ar' ? 'Arabic' : i.replyIn} for a student who studies in English. When you rely on a passage, quote its key wording exactly in English, in quotation marks, then explain it, and cite it as usual. Keep each technical term in English the first time, with its translation after it in brackets. Keep formulas and symbols as written. Any question you ask the student to answer is in English, because their checks and exams are in English.`,
           ]
         : []),
       "Session stages, in order: orient, understand, recall, reason, apply, reflect. The current stage comes from the student's marked answers and says what kind of turn helps now.",
@@ -204,11 +215,11 @@ export const tutorTask: Task<TutorInput, string> = {
       i.learner
         ? `From the student's marked answers: ${escapeTags(i.learner)} Answer the student's message first. Use this only to choose a follow-up question or what to check next, starting from shaky sections and weak foundations. Do not mention levels or scores unless asked.`
         : '',
-      `Current stage: ${i.stage}`,
+      `Current stage: ${i.stage}. ${STAGE_NOTE[i.stage]}`,
       `Instruction for this turn: ${ACTION_NOTE[i.action]}${i.note ? ` ${i.note}` : ''}`,
       // Earlier turns are in English, so the language is restated beside the message, or the reply follows them.
       i.replyIn && i.replyIn !== i.language
-        ? `Write this reply in ${i.replyIn === 'ar' ? 'Arabic' : i.replyIn}, following rule 14, even though earlier turns are in English.`
+        ? `Write this reply in ${i.replyIn === 'ar' ? 'Arabic' : i.replyIn}, following rule 16, even though earlier turns are in English.`
         : '',
       `<student_message>\n${escapeTags(i.message)}\n</student_message>`,
     ]
@@ -878,7 +889,10 @@ export async function prepare(
     return t ? t.heading || t.title : (required.find(same(s))?.heading ?? '');
   };
   const learner = learnerLine(state, foundations, heading, localISO(new Date(), timezone));
-  const stage = stageFrom({ studentTurns: Math.max(0, (sessionTurns[0]?.n ?? 1) - 1), attempts, misses, ended: false });
+  const stage = nextStage(
+    session.stage,
+    stageFrom({ studentTurns: Math.max(0, (sessionTurns[0]?.n ?? 1) - 1), attempts, misses, ended: false }),
+  );
   const input: TutorInput = {
     language,
     courseName: row.course ?? '',

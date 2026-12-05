@@ -13,6 +13,8 @@ import {
   runAnswers,
   learningRuns,
   preferences,
+  itemResults,
+  bankItems,
 } from '../db/schema';
 import { citationBlocks, validateCitation } from './materials';
 import { spansText } from '../../shared/domain/document-text';
@@ -449,7 +451,23 @@ async function messageCounts(db: Db, workspaceId: string, id: string) {
 }
 type SessionStage = Awaited<ReturnType<typeof ownSession>>['stage'];
 async function sessionSummary(db: Db, workspaceId: string, session: Awaited<ReturnType<typeof ownSession>>) {
-  const counts = await messageCounts(db, workspaceId, session.id);
+  const [counts, checks] = await Promise.all([
+    messageCounts(db, workspaceId, session.id),
+    session.checkRunId
+      ? db
+          .select({ prompt: sql<string>`${bankItems.content}->>'prompt'`, score: itemResults.score })
+          .from(itemResults)
+          .innerJoin(bankItems, eq(bankItems.id, itemResults.itemId))
+          .where(
+            and(
+              eq(itemResults.workspaceId, workspaceId),
+              eq(itemResults.runId, session.checkRunId),
+              sql`${itemResults.mode} <> 'self-rated'`,
+            ),
+          )
+          .orderBy(asc(itemResults.at))
+      : Promise.resolve([]),
+  ]);
   return summariseTutorTurns({
     id: session.id,
     courseId: session.courseId,
@@ -458,6 +476,7 @@ async function sessionSummary(db: Db, workspaceId: string, session: Awaited<Retu
     stage: session.stage,
     stages: counts.flatMap(m => (m.stage && m.state === 'complete' ? [m.stage] : [])),
     studentTurns: counts.filter(m => m.role === 'student').reduce((n, m) => n + m.count, 0),
+    checks: checks.map(c => ({ prompt: c.prompt, right: c.score >= 0.8 })),
   });
 }
 export async function endSession(db: SocketDb, workspaceId: string, id: string, input: z.infer<typeof writeInput>) {

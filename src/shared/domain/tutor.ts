@@ -22,6 +22,17 @@ export function stageFrom(input: {
   return input.attempts >= 6 && right >= 0.8 ? 'apply' : 'reason';
 }
 
+/**
+ * The stage for this turn. Marked answers say where the student could be, but a session moves
+ * forward one stage a turn, so a student with a strong record still starts by orienting and
+ * understanding, and the stage never jumps past the turns in between. It drops back at once.
+ */
+export function nextStage(current: TutorStage, target: TutorStage): TutorStage {
+  const from = STAGE_ORDER.indexOf(current),
+    to = STAGE_ORDER.indexOf(target);
+  return to > from + 1 ? STAGE_ORDER[from + 1]! : target;
+}
+
 export const STAGE_LABEL: Record<TutorStage, string> = {
   orient: 'Orienting',
   understand: 'Understanding',
