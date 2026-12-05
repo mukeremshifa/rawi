@@ -225,6 +225,10 @@ export function Run() {
   const responseOf = (i: NonNullable<typeof item>) => drafts[i.id] ?? i.response;
   const unanswered =
     run?.items.map((i, n) => (answered(responseOf(i)) ? null : n + 1)).filter((n): n is number => n !== null) ?? [];
+  const flaggedNumbers =
+    run?.items
+      .map((i, n) => (exam?.flagged.includes(i.question.id) ? n + 1 : null))
+      .filter((n): n is number => n !== null) ?? [];
   const sequential = exam?.configSnapshot.navigation === 'sequential';
   const canBack = !!run && run.position > 0 && !blocked && !(exam && (dirty || sequential));
   const canNext = !!run && run.position + 1 < run.items.length && !blocked && !(exam && dirty);
@@ -245,6 +249,12 @@ export function Run() {
             </p>
           ) : (
             <p>Every question has an answer.</p>
+          )}
+          {flaggedNumbers.length > 0 && (
+            <p>
+              {flaggedNumbers.length === 1 ? 'Question' : 'Questions'} {flaggedNumbers.join(', ')}{' '}
+              {flaggedNumbers.length === 1 ? 'is' : 'are'} still flagged for review.
+            </p>
           )}
           <p>
             {exam
@@ -303,7 +313,7 @@ export function Run() {
     );
   const r = record.data;
   const topicBack = returnPath(from, r.courseId);
-  const exitTo = topicBack ?? `/course/${r.courseId}/practice`;
+  const exitTo = topicBack ?? `/course/${r.courseId}/${r.exam ? 'exams' : 'practice'}`;
   if (r.state === 'active' && !item && r.pendingItems > 0) {
     return (
       <div className="mx-auto max-w-2xl px-4 py-16">
