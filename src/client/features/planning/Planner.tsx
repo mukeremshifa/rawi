@@ -457,6 +457,35 @@ const draftOf = (s: PlannedSession): SessionDraft => ({
 });
 
 /** Seven columns of time. Availability is a quiet band, sessions sit on top. */
+/**
+ * Sessions that overlap on screen sit side by side. A block is drawn at least `minimum` minutes
+ * tall, so two short sessions close together count as overlapping too.
+ */
+function lanes<T extends { startMinutes: number; durationMinutes: number }>(sessions: T[], minimum: number) {
+  const sorted = [...sessions].sort((a, b) => a.startMinutes - b.startMinutes);
+  const out = new Map<T, { lane: number; of: number }>();
+  let group: { s: T; lane: number }[] = [],
+    groupEnd = -1,
+    ends: number[] = [];
+  const close = () => {
+    const of = Math.max(1, ...group.map(g => g.lane + 1));
+    for (const g of group) out.set(g.s, { lane: g.lane, of });
+    group = [];
+    ends = [];
+  };
+  for (const s of sorted) {
+    const end = s.startMinutes + Math.max(s.durationMinutes, minimum);
+    if (s.startMinutes >= groupEnd) close();
+    let lane = ends.findIndex(e => e <= s.startMinutes);
+    if (lane < 0) lane = ends.length;
+    ends[lane] = end;
+    group.push({ s, lane });
+    groupEnd = Math.max(groupEnd, end);
+  }
+  close();
+  return out;
+}
+
 function WeekGrid({
   row,
   days,
@@ -500,7 +529,7 @@ function WeekGrid({
             <div
               key={d}
               className={cn(
-                'bg-surface flex items-center justify-between gap-1 border-b border-l px-2 py-2 text-sm',
+                'bg-surface flex flex-wrap items-center justify-between gap-1 border-b border-l px-2 py-2 text-sm',
                 today && 'bg-primary-subtle text-primary-text',
               )}
               aria-current={today ? 'date' : undefined}
@@ -512,6 +541,17 @@ function WeekGrid({
               <span className={cn('tabular', today ? 'font-semibold' : 'text-muted-foreground')}>
                 {dayLabel(d, { day: 'numeric' })}
               </span>
+              {row.assessments
+                .filter(a => a.date === d)
+                .map(a => (
+                  <span
+                    key={a.id}
+                    className="bg-warning-subtle text-warning-text basis-full truncate rounded-sm px-1.5 py-0.5 text-xs font-medium"
+                    title={`${a.title}, ${courseName(a.courseId)}`}
+                  >
+                    {a.title}
+                  </span>
+                ))}
             </div>
           );
         })}
@@ -551,39 +591,48 @@ function WeekGrid({
                 title={`Free ${clock(w.startMinutes)} to ${w.endMinutes === 1440 ? '24:00' : clock(w.endMinutes)}`}
               />
             ))}
-            {row.sessions
-              .filter(s => s.date === d)
-              .map(s => (
-                <button
-                  key={s.id}
-                  type="button"
-                  onClick={() => onOpen(s)}
-                  title={`${s.title}, ${clock(s.startMinutes)}, ${ACTIVITY_LABEL[s.activity]}, ${courseName(s.courseId)}`}
-                  className={cn(
-                    'bg-card absolute inset-x-1 overflow-hidden rounded-md border border-l-2 border-l-border-strong px-2 py-1 text-left shadow-raised outline-none hover:border-border-strong focus-visible:ring-2 focus-visible:ring-ring',
-                    s.status === 'completed' && 'opacity-70',
-                    s.status === 'skipped' && 'border-dashed opacity-60',
-                  )}
-                  style={{
-                    top: y(s.startMinutes) + 1,
-                    height: Math.max(34, y(s.startMinutes + s.durationMinutes) - y(s.startMinutes) - 2),
-                  }}
-                >
-                  <span
+            {(() => {
+              const onDay = row.sessions.filter(s => s.date === d);
+              const placed = lanes(onDay, (34 / HOUR) * 60);
+              return onDay.map(s => {
+                const { lane, of } = placed.get(s) ?? { lane: 0, of: 1 };
+                return (
+                  <button
+                    key={s.id}
+                    type="button"
+                    onClick={() => onOpen(s)}
+                    title={`${s.title}, ${clock(s.startMinutes)}, ${ACTIVITY_LABEL[s.activity]}, ${courseName(s.courseId)}`}
                     className={cn(
-                      // A short block keeps the title to one line, so its time still shows.
-                      y(s.startMinutes + s.durationMinutes) - y(s.startMinutes) < 52 ? 'line-clamp-1' : 'line-clamp-2',
-                      'text-xs leading-snug font-medium break-words',
-                      s.status === 'skipped' && 'line-through',
+                      'bg-card absolute overflow-hidden rounded-md border border-l-2 border-l-border-strong px-2 py-1 text-left shadow-raised outline-none hover:border-border-strong focus-visible:ring-2 focus-visible:ring-ring',
+                      s.status === 'completed' && 'opacity-70',
+                      s.status === 'skipped' && 'border-dashed opacity-60',
                     )}
+                    style={{
+                      top: y(s.startMinutes) + 1,
+                      height: Math.max(34, y(s.startMinutes + s.durationMinutes) - y(s.startMinutes) - 2),
+                      left: `calc(${(lane / of) * 100}% + 4px)`,
+                      width: `calc(${100 / of}% - 8px)`,
+                    }}
                   >
-                    {s.title}
-                  </span>
-                  <span className="text-muted-foreground tabular block truncate text-xs">
-                    {clock(s.startMinutes)} · {ACTIVITY_LABEL[s.activity]}
-                  </span>
-                </button>
-              ))}
+                    <span
+                      className={cn(
+                        // A short block keeps the title to one line, so its time still shows.
+                        y(s.startMinutes + s.durationMinutes) - y(s.startMinutes) < 52
+                          ? 'line-clamp-1'
+                          : 'line-clamp-2',
+                        'text-xs leading-snug font-medium break-words',
+                        s.status === 'skipped' && 'line-through',
+                      )}
+                    >
+                      {s.title}
+                    </span>
+                    <span className="text-muted-foreground tabular block truncate text-xs">
+                      {clock(s.startMinutes)} · {ACTIVITY_LABEL[s.activity]}
+                    </span>
+                  </button>
+                );
+              });
+            })()}
           </div>
         ))}
       </div>
@@ -614,6 +663,13 @@ function Agenda({
               {dayLabel(d, { weekday: 'long', day: 'numeric', month: 'short' })}
               {d === row.today ? ' · Today' : ''}
             </h3>
+            {row.assessments
+              .filter(a => a.date === d)
+              .map(a => (
+                <p key={a.id} className="text-warning-text text-sm font-medium">
+                  {a.title} · <bdi>{courseName(a.courseId)}</bdi>
+                </p>
+              ))}
             <p className="text-muted-foreground text-xs">
               {windows.length
                 ? `Free ${windows.map(w => `${clock(w.startMinutes)} to ${w.endMinutes === 1440 ? '24:00' : clock(w.endMinutes)}`).join(', ')}`
@@ -776,7 +832,12 @@ function SessionSheet({
                 ]}
               />
             </Field>
-            <Field layout="row" label="Keep when replanning" description="Plan this week works around it.">
+            <Field
+              layout="row"
+              className="sm:grid-cols-[minmax(0,1fr)_auto]"
+              label="Keep when replanning"
+              description="Plan this week works around it."
+            >
               <Switch checked={s.locked} onCheckedChange={locked => set({ locked })} />
             </Field>
           </fieldset>
