@@ -74,7 +74,7 @@ const GLOSSARY_AFTER = 2;
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 /** A calendar date as people write it, such as 29 November. */
-const dayName = (date: string) =>
+export const dayName = (date: string) =>
   new Date(`${date}T12:00:00Z`).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', timeZone: 'UTC' });
 export const inDays = (n: number) => (n === 0 ? 'today' : n === 1 ? 'tomorrow' : `in ${n} days`);
 
@@ -86,6 +86,8 @@ export function decide(input: PolicyInput): Decision[] {
   };
   const { today } = input;
   let wantsPlan: string[] = [];
+  /** Question preparation, run nearest first across courses once every course is seen. */
+  const prepare: { days: number; decision: Decision }[] = [];
 
   for (const c of input.courses) {
     for (const a of c.ungoaled) {
@@ -104,6 +106,28 @@ export function decide(input: PolicyInput): Decision[] {
     const shaky = c.topics.filter(t => t.level === 'shaky');
     const due = c.topics.reduce((n, t) => n + t.due, 0);
     const unchecked = c.topics.filter(t => t.level === 'not-checked');
+    const weak = joinWords(
+      [
+        shaky.length ? plural(shaky.length, 'shaky topic') : '',
+        due ? `${plural(due, 'section')} due for review` : '',
+        unchecked.length ? `${plural(unchecked.length, 'topic')} not checked yet` : '',
+      ].filter(Boolean),
+    );
+    // An assessment that becomes a goal in this run is prepared for in this run too.
+    for (const a of c.ungoaled) {
+      const days = daysBetweenDates(today, a.date);
+      if (days < 0 || days > PREPARE_WITHIN || !weak) continue;
+      prepare.push({
+        days,
+        decision: {
+          tool: 'prepare_questions',
+          courseId: c.courseId,
+          key: `prepare:assessment:${a.id}:${today}`,
+          reason: `${a.title} is ${inDays(days)} and ${c.name} has ${weak}, so Rawi made sure there are unseen questions for the next session.`,
+          input: { assessmentId: a.id },
+        },
+      });
+    }
 
     for (const g of c.goals) {
       if (g.date && g.date < today) {
@@ -134,19 +158,16 @@ export function decide(input: PolicyInput): Decision[] {
           remindOn: today,
         });
       }
-      if ((days === null || days <= PREPARE_WITHIN) && (shaky.length || due || unchecked.length))
-        add({
-          tool: 'prepare_questions',
-          courseId: c.courseId,
-          key: `prepare:${g.id}:${today}`,
-          reason: `${g.title} has ${joinWords(
-            [
-              shaky.length ? plural(shaky.length, 'shaky topic') : '',
-              due ? `${plural(due, 'section')} due for review` : '',
-              unchecked.length ? `${plural(unchecked.length, 'topic')} not checked yet` : '',
-            ].filter(Boolean),
-          )}, so Rawi made sure there are unseen questions for the next session.`,
-          input: { goalId: g.id, scopeId: g.scopeId },
+      if ((days === null || days <= PREPARE_WITHIN) && weak)
+        prepare.push({
+          days: days ?? PREPARE_WITHIN + 1,
+          decision: {
+            tool: 'prepare_questions',
+            courseId: c.courseId,
+            key: `prepare:${g.id}:${today}`,
+            reason: `${g.title} is ${days === null ? 'undated' : inDays(days)} and ${c.name} has ${weak}, so Rawi made sure there are unseen questions for the next session.`,
+            input: { goalId: g.id, scopeId: g.scopeId },
+          },
         });
       if (!c.plannedThisWeek && days !== null && days >= 0)
         wantsPlan.push(`nothing is planned this week for ${c.name}, ${days} days before ${g.title}`);
@@ -196,6 +217,9 @@ export function decide(input: PolicyInput): Decision[] {
         },
       });
   }
+
+  // The nearest assessment's questions are written first.
+  for (const p of prepare.sort((a, b) => a.days - b.days)) add(p.decision);
 
   wantsPlan = [...new Set(wantsPlan)];
   if (wantsPlan.length && input.courses.some(c => c.goals.length || c.ungoaled.length)) {
