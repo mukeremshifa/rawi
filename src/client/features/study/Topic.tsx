@@ -166,6 +166,9 @@ export function TopicPage() {
                         className="text-muted-foreground hover:text-foreground -ml-px block border-l border-transparent py-1 pl-3 hover:border-border-strong"
                       >
                         {x.heading || x.materialTitle}
+                        {x.heading && s.sections.filter(o => o.heading === x.heading).length > 1 && (
+                          <span className="text-muted-foreground block text-xs">{x.materialTitle}</span>
+                        )}
                       </a>
                     </li>
                   ))}

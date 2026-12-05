@@ -154,7 +154,7 @@ export function CourseOverview() {
         title: a.title,
         at: a.completedAt!,
         kind: MODE_LABEL[a.mode],
-        score: a.marksAvailable ? `${a.marksAwarded}/${a.marksAvailable}` : null,
+        score: a.marksAvailable ? `${a.marksAwarded} of ${a.marksAvailable}` : null,
       })),
     ...row.tutorActivity
       .filter(s => s.courseId === id && s.completedAt)
@@ -536,7 +536,7 @@ function SyllabusSlot({
       hint={
         syllabus
           ? 'A new file becomes a new version of the syllabus. Rawi reads it again and keeps the topics you changed.'
-          : 'Rawi reads it for the topics, weeks and assessments. PDF, Word or text.'
+          : 'Rawi reads it for the topics, weeks and assessments. PDF, Word, PowerPoint, Markdown or text.'
       }
     >
       {moving.map(item => (
@@ -905,7 +905,7 @@ function CurrentTopic({ courseId, item, view }: { courseId: string; item: PlanTo
       <div className="flex flex-wrap items-center gap-tight">
         <Button asChild>
           <Link to={topicPath(courseId, topic.id)}>
-            {item.state === 'new' ? 'Start reading' : 'Open the topic'}
+            {item.state === 'new' && reading ? 'Start reading' : 'Open the topic'}
             <ArrowRightIcon />
           </Link>
         </Button>

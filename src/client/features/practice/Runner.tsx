@@ -83,7 +83,18 @@ export function Run() {
   const dirty = Object.keys(drafts).length > 0;
   const blocked = save.busy || !!pending.current;
   const allow = useUnsentGuard(dirty || !!pending.current);
-  usePageMeta({ focus: true, courseId: run?.courseId });
+  usePageMeta({
+    focus: true,
+    courseId: run?.courseId,
+    crumbs: run
+      ? [
+          exam
+            ? { label: 'Exams', to: `/course/${run.courseId}/exams` }
+            : { label: 'Practice', to: `/course/${run.courseId}/practice` },
+          { label: run.title },
+        ]
+      : undefined,
+  });
 
   useEffect(() => {
     if (run?.serverNow) clockBase.current = { server: Date.parse(run.serverNow), mono: performance.now() };

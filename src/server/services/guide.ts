@@ -135,7 +135,7 @@ export async function nextMove(
   const explained = students.length ? list.find(r => about(r)(students[0]!)) : undefined;
   if (explained)
     return {
-      label: `Check me on ${explained.heading}`,
+      label: `Check me on "${explained.heading}"`,
       text: checkText(explained.heading),
       action: 'check',
       focus: explained.ref,
@@ -143,7 +143,7 @@ export async function nextMove(
   const target = list.find(r => !students.some(about(r)));
   if (target)
     return {
-      label: `Explain ${target.heading}`,
+      label: `Explain "${target.heading}"`,
       text: explainText(target.heading),
       action: 'explain',
       focus: target.ref,

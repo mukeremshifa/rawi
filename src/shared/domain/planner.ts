@@ -786,7 +786,7 @@ export function planWeek(input: PlanInputs, options: PlanOptions = {}): PlanProp
     );
   } else if (unfit > 0) {
     notes.push(
-      `${unfit} ${unfit === 1 ? 'piece' : 'pieces'} of work did not fit. They are listed below rather than squeezed in.`,
+      `${unfit} ${unfit === 1 ? 'piece' : 'pieces'} of work did not fit. They are listed as not planned rather than squeezed in.`,
     );
   }
   if (setup.length > 0) {
