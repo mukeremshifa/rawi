@@ -3,6 +3,8 @@ import { Link, useSearchParams } from 'react-router-dom';
 import { toast } from 'sonner';
 import { CalendarClockIcon, ChevronLeftIcon, ChevronRightIcon, PlusIcon, SparklesIcon, Trash2Icon } from 'lucide-react';
 import type { PlannerView } from '../../../server/api-types';
+import type { Preferences } from '@shared/contracts/workspace';
+import { useAccount } from '@/lib/account';
 import type {
   Availability,
   PlanProposal,
@@ -78,7 +80,9 @@ const invalidate = [keys.planner, keys.progress, keys.notifications];
  * proposals reviewed as a list, and sheets for sessions, assessments and
  * study hours. Today is marked with the accent.
  */
-export function Planner() {
+/** `onPreferences` passes a saved timezone up, so the rest of the app reads the same day. */
+export function Planner({ onPreferences }: { onPreferences: (value: Preferences) => void }) {
+  const account = useAccount();
   const [params, setParams] = useSearchParams();
   const data = useApi<Data>('/v1/planner');
   const desktop = useMediaQuery(MEDIA_DESKTOP);
@@ -152,6 +156,23 @@ export function Planner() {
         },
       },
     );
+  // Session times keep their clock times: a 19:00 session stays at 19:00 in the new timezone.
+  const switchZone = (timezone: string) =>
+    save.run<Preferences>(
+      {
+        path: '/v1/preferences',
+        method: 'PATCH',
+        body: { timezone, expectedRevision: account.preferences.revision, operationId: crypto.randomUUID() },
+      },
+      {
+        id: `timezone:${account.preferences.revision}`,
+        invalidate,
+        onSuccess: saved => {
+          onPreferences(saved);
+          toast.success(`Times are now in ${saved.timezone.replace(/_/g, ' ')}`);
+        },
+      },
+    );
   const newSession = (date = r.today, startMinutes = 18 * 60): SessionDraft => ({
     id: null,
     courseId: active[0]?.id ?? '',
@@ -176,9 +197,9 @@ export function Planner() {
               <>
                 {' '}
                 This device is on {device.replace(/_/g, ' ')}.{' '}
-                <Link className="text-primary hover:underline" to="/settings/study">
-                  Change the timezone
-                </Link>
+                <Button variant="link" disabled={save.busy} onClick={() => switchZone(device)}>
+                  Switch to {device.replace(/_/g, ' ')}
+                </Button>
               </>
             )}
           </>

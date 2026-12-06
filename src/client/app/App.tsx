@@ -1,6 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { Navigate, Route, Routes, useLocation, useParams } from 'react-router-dom';
-import type { Me } from '@shared/contracts/workspace';
+import type { Me, Preferences } from '@shared/contracts/workspace';
 import { authClient, RequestError, request, setActiveAccount } from '@/lib/api';
 import { DraftBoundary, hasUnsavedEdits } from '@/lib/hooks';
 import { Shell } from '@/app/Shell';
@@ -261,6 +261,8 @@ export function App() {
   // A visitor who is not signed in sees the landing page at the root, and sign-in everywhere else.
   if (state === 'unauthenticated' && location.pathname !== '/sign-in' && location.pathname !== '/')
     return <Navigate replace to={`/sign-in?returnTo=${encodeURIComponent(destination)}`} />;
+  const onPreferences = (preferences: Preferences) =>
+    setMe(previous => (previous?.workspace.id === preferences.workspaceId ? { ...previous, preferences } : previous));
   const settings = (
     <Settings
       onProfile={user => setMe(previous => (previous?.user.id === user.id ? { ...previous, user } : previous))}
@@ -268,11 +270,7 @@ export function App() {
         clear();
         channel.current?.postMessage({ type: 'signed-out' });
       }}
-      onPreferences={preferences =>
-        setMe(previous =>
-          previous?.workspace.id === preferences.workspaceId ? { ...previous, preferences } : previous,
-        )
-      }
+      onPreferences={onPreferences}
     />
   );
   const signInError =
@@ -358,7 +356,7 @@ export function App() {
                     <Route path="/search" element={<Search />} />
                     <Route path="/notifications" element={<Notifications />} />
                     <Route path="/data" element={<Navigate replace to="/settings" />} />
-                    <Route path="/planner" element={<Planner />} />
+                    <Route path="/planner" element={<Planner onPreferences={onPreferences} />} />
                     <Route path="/agent" element={<Agent />} />
                     <Route path="/progress" element={<Progress />} />
                     <Route path="/course/:id/progress" element={<CourseRedirect />} />
