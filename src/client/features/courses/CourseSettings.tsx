@@ -1,9 +1,9 @@
 import { useState } from 'react';
-import { useParams } from 'react-router-dom';
+import { useNavigate, useParams } from 'react-router-dom';
 import { toast } from 'sonner';
 import { courseFields, type Course } from '@shared/contracts/workspace';
 
-import { ArchiveIcon, ArchiveRestoreIcon, InfoIcon } from 'lucide-react';
+import { ArchiveIcon, ArchiveRestoreIcon, InfoIcon, Trash2Icon } from 'lucide-react';
 
 import { Page, PageHeader } from '@/components/layout';
 import { ErrorState, PageLoading, SaveIndicator } from '@/components/states';
@@ -134,6 +134,7 @@ function LoadedSettings({ initial, onSaved }: { initial: Course; onSaved: (cours
               <Input
                 maxLength={200}
                 value={fields.name}
+                disabled={base.archived}
                 onChange={e => setFields({ ...fields, name: e.target.value })}
               />
             </Field>
@@ -145,6 +146,7 @@ function LoadedSettings({ initial, onSaved }: { initial: Course; onSaved: (cours
               <Textarea
                 maxLength={4000}
                 value={fields.description}
+                disabled={base.archived}
                 onChange={e => setFields({ ...fields, description: e.target.value })}
               />
             </Field>
@@ -162,7 +164,11 @@ function LoadedSettings({ initial, onSaved }: { initial: Course; onSaved: (cours
                 Undo
               </Button>
             )}
-            <Button type="submit" loading={save.busy} disabled={(!dirty && !save.pending) || save.conflict}>
+            <Button
+              type="submit"
+              loading={save.busy}
+              disabled={(!dirty && !save.pending) || save.conflict || base.archived}
+            >
               Save
             </Button>
           </div>
@@ -172,8 +178,8 @@ function LoadedSettings({ initial, onSaved }: { initial: Course; onSaved: (cours
             <h2 className="text-md font-semibold">{base.archived ? 'Restore' : 'Archive'}</h2>
             <p className="text-muted-foreground text-base">
               {base.archived
-                ? 'Return it to your active courses.'
-                : 'Archived courses leave the sidebar and the planner. Everything is kept and you can restore it.'}
+                ? 'Return it to your active courses, so you can study and change it again.'
+                : 'Archived courses leave the sidebar and the planner, and can be read but not changed. Everything is kept and you can restore it.'}
             </p>
             {dirty && <p className="text-muted-foreground text-sm">Save or undo your changes first.</p>}
           </div>
@@ -186,7 +192,7 @@ function LoadedSettings({ initial, onSaved }: { initial: Course; onSaved: (cours
                 base.archived ||
                 (await confirm({
                   title: `Archive ${base.name}?`,
-                  description: 'It leaves your active courses. Nothing is deleted.',
+                  description: 'It leaves your active courses and can be read but not changed. Nothing is deleted.',
                   confirmLabel: 'Archive course',
                 }))
               )
@@ -198,6 +204,7 @@ function LoadedSettings({ initial, onSaved }: { initial: Course; onSaved: (cours
           </Button>
         </section>
       </form>
+      <DeleteCourse course={base} disabled={dirty} />
 
       <Dialog
         open={!!review}
@@ -241,5 +248,53 @@ function LoadedSettings({ initial, onSaved }: { initial: Course; onSaved: (cours
         )}
       </Dialog>
     </Page>
+  );
+}
+
+/** Deleting is permanent, so the student types the course's name to confirm. */
+function DeleteCourse({ course, disabled }: { course: Course; disabled: boolean }) {
+  const navigate = useNavigate();
+  const removal = useSave();
+  const [typed, setTyped] = useState('');
+  const remove = () =>
+    removal.run<{ filesComplete: boolean }>(
+      { path: `/v1/courses/${course.id}/delete`, body: {} },
+      {
+        id: `delete:${course.id}`,
+        invalidate: [keys.courses.all, keys.progress, keys.planner, keys.notifications],
+        onSuccess: () => {
+          toast.success(`${course.name} deleted`);
+          navigate('/courses', { replace: true });
+        },
+      },
+    );
+  return (
+    <section className="flex flex-col gap-snug border-t pt-section">
+      <h2 className="text-md font-semibold">Delete course</h2>
+      <p className="text-muted-foreground max-w-prose text-base">
+        Removes this course and everything in it at once: materials and their files, topics, questions, practice and
+        exam history, tutor sessions, goals and planned sessions. It cannot be undone.
+      </p>
+      <div className="flex flex-wrap items-center gap-tight">
+        <Input
+          aria-label="Type the course name to confirm"
+          placeholder="Type the course name to confirm"
+          className="w-72"
+          value={typed}
+          onChange={e => setTyped(e.target.value)}
+        />
+        <Button
+          variant="destructive"
+          disabled={disabled || typed.trim() !== course.name.trim()}
+          loading={removal.busy}
+          onClick={remove}
+        >
+          <Trash2Icon />
+          Delete course
+        </Button>
+      </div>
+      {disabled && <p className="text-muted-foreground text-sm">Save or undo your changes first.</p>}
+      {removal.error && <FieldError>{removal.error}</FieldError>}
+    </section>
   );
 }

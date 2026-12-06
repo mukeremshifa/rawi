@@ -7,6 +7,7 @@ import type { ActivityType } from '@shared/domain/types';
 import { ACTIVITY_FORMATS } from '@shared/domain/question-selection';
 
 import { formatDate, formatRelativeInline } from '@/components/domain';
+import { useArchived } from '@/lib/shell';
 import { Page, PageHeader, Section } from '@/components/layout';
 import { EmptyState, ErrorState, Notice } from '@/components/states';
 import { Button } from '@/components/ui/button';
@@ -58,6 +59,7 @@ export function Practice() {
   const navigate = useNavigate();
   const { user, preferences } = useAccount();
   const planned = params.get('plannedSessionId');
+  const archived = useArchived();
   const outline = useApi<OutlineView>(`/v1/courses/${id}/outline`);
   const saved = useApi<{ scopes: ScopeSummary[] }>(`/v1/courses/${id}/scopes`);
   const status = useApi<AiStatusView>('/v1/ai/status', { staleTime: 5 * 60_000 });
@@ -180,7 +182,12 @@ export function Practice() {
                     {r.answered} of {r.total} answered · Started {formatRelativeInline(r.startedAt)}
                   </span>
                 </span>
-                <Button variant="ghost" className="shrink-0" disabled={dropping === r.id} onClick={() => void drop(r)}>
+                <Button
+                  variant="ghost"
+                  className="shrink-0"
+                  disabled={dropping === r.id || archived}
+                  onClick={() => void drop(r)}
+                >
                   Drop
                 </Button>
                 <Button asChild variant="secondary" className="shrink-0">
@@ -237,7 +244,7 @@ export function Practice() {
               <div className="flex flex-col gap-1.5 self-start pt-6">
                 <Button
                   loading={starting}
-                  disabled={!activities.length || !count || outline.isPending}
+                  disabled={!activities.length || !count || outline.isPending || archived}
                   onClick={() => void start()}
                 >
                   <PlayIcon />

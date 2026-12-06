@@ -86,11 +86,25 @@ function DropdownMenuShortcut({ className, ...props }: React.ComponentProps<'spa
 }
 
 /** The "more" button and menu for a row in a List or Table. */
-function RowActions({ label = 'More actions', children }: { label?: string; children: React.ReactNode }) {
+function RowActions({
+  label = 'More actions',
+  disabled,
+  children,
+}: {
+  label?: string;
+  disabled?: boolean;
+  children: React.ReactNode;
+}) {
   return (
     <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <Button variant="ghost" size="icon-sm" aria-label={label} onClick={e => e.stopPropagation()}>
+      <DropdownMenuTrigger asChild disabled={disabled}>
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          aria-label={label}
+          disabled={disabled}
+          onClick={e => e.stopPropagation()}
+        >
           <MoreHorizontalIcon />
         </Button>
       </DropdownMenuTrigger>

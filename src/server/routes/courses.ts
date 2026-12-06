@@ -10,6 +10,7 @@ import { topicStudy } from '../services/study';
 import { jsonInput, type BackendContext } from '../http';
 import { ingestPending } from '../services/knowledge/ingest';
 import { later } from '../services/jobs';
+import { deleteCourse } from '../services/account';
 
 export const coursesRoutes = new Hono<BackendContext>();
 coursesRoutes.get('/courses', async c => {
@@ -39,6 +40,10 @@ coursesRoutes.patch('/courses/:id', async c =>
       await jsonInput(c, coursePatch),
     ),
   ),
+);
+/** Permanent. The client asks the student to type the course's name first. */
+coursesRoutes.post('/courses/:id/delete', async c =>
+  c.json(await deleteCourse(c.env, c.get('socket'), c.get('workspaceId'), uuid.parse(c.req.param('id')))),
 );
 coursesRoutes.get('/courses/:id/topics', async c =>
   c.json(await service.getOutline(c.get('db'), c.get('workspaceId'), uuid.parse(c.req.param('id')))),

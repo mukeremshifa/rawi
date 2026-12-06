@@ -11,7 +11,11 @@ import { Button } from '@/components/ui/button';
 import { Kbd, modKey } from '@/components/ui/kbd';
 import { Sheet, SheetContent, SheetTitle } from '@/components/ui/sheet';
 import { useApi } from '@/lib/data';
-import { ShellProvider, type PageMeta } from '@/lib/shell';
+import { ArchivedContext, ShellProvider, type PageMeta } from '@/lib/shell';
+import { Notice } from '@/components/states';
+import { keys } from '@/lib/query';
+import { useSave } from '@/lib/data';
+import { toast } from 'sonner';
 
 // The command menu loads the first time it is opened.
 const CommandMenu = lazy(() => import('@/app/CommandMenu').then(m => ({ default: m.CommandMenu })));
@@ -95,6 +99,9 @@ export function Shell({
     window.addEventListener('keydown', key);
     return () => window.removeEventListener('keydown', key);
   }, []);
+  const inCourse = routeCourse ?? meta?.courseId ?? null;
+  const archived = !!course?.archived && course.id === inCourse;
+  const notice = archived && course && <ArchivedNotice course={course} />;
   const report = useCallback((value: PageMeta | null) => setMeta(value), []);
   const crumbs = meta?.crumbs
     ? (meta.courseId || routeCourse) && course
@@ -132,7 +139,8 @@ export function Shell({
       <ShellProvider value={report}>
         <main className="bg-background min-h-0 flex-1 overflow-y-auto">
           {banner}
-          {children}
+          {notice}
+          <ArchivedContext.Provider value={archived}>{children}</ArchivedContext.Provider>
         </main>
         {command}
       </ShellProvider>
@@ -181,12 +189,43 @@ export function Shell({
           </header>
           <main id="main" tabIndex={-1} className="min-h-0 flex-1 overflow-y-auto outline-none">
             {banner}
-            {children}
+            {notice}
+            <ArchivedContext.Provider value={archived}>{children}</ArchivedContext.Provider>
           </main>
           <UploadTray className="absolute bottom-4 left-4 z-40" />
         </div>
       </div>
       {command}
     </ShellProvider>
+  );
+}
+
+/** Shown across an archived course: it can be read, and changes wait until it is restored. */
+function ArchivedNotice({ course }: { course: Course }) {
+  const save = useSave();
+  const restore = () =>
+    save.run<Course>(
+      {
+        path: `/v1/courses/${course.id}`,
+        method: 'PATCH',
+        body: { operationId: crypto.randomUUID(), archived: false, expectedRevision: course.revision },
+      },
+      {
+        id: `restore:${course.id}:${course.revision}`,
+        invalidate: [keys.courses.all, keys.course(course.id).all, keys.progress, keys.planner],
+        onSuccess: () => toast.success(`${course.name} restored`),
+      },
+    );
+  return (
+    <Notice
+      className="rounded-none border-x-0 border-t-0 px-4 sm:px-gutter"
+      action={
+        <Button size="sm" variant="secondary" loading={save.busy} onClick={restore}>
+          Restore course
+        </Button>
+      }
+    >
+      {save.error || 'This course is archived. You can read everything in it, and changes wait until you restore it.'}
+    </Notice>
   );
 }

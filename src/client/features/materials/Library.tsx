@@ -7,6 +7,7 @@ import { createMaterialInput, materialFields, type Material } from '@shared/cont
 import type { CourseDetail } from '@shared/contracts/workspace';
 
 import { MATERIAL_KIND_LABEL, VERSION_STATUS_LABEL, formatRelative } from '@/components/domain';
+import { useArchived } from '@/lib/shell';
 import { Page, PageHeader, Toolbar } from '@/components/layout';
 import { EmptyState, ErrorState } from '@/components/states';
 import { Badge } from '@/components/ui/badge';
@@ -112,6 +113,7 @@ export function Materials() {
     setPoll(!!pages.items?.some(converting));
   }, [pages.items]);
   const queue = useUploadQueue();
+  const archived = useArchived();
   const staging = useStaging(id);
   const save = useSave();
   const adding = params.get('add') === '1';
@@ -122,6 +124,7 @@ export function Materials() {
     setParams(next, { replace: true });
   };
   const dragging = useFileDrag(files => {
+    if (archived) return;
     staging.add(files);
     if (!adding) setAdding(true);
   });
@@ -154,7 +157,7 @@ export function Materials() {
         title="Materials"
         description="Readings and slides to study from. Practice and the tutor cite them."
         actions={
-          <Button size="lg" onClick={() => setAdding(true)}>
+          <Button size="lg" disabled={archived} onClick={() => setAdding(true)}>
             <PlusIcon />
             Add material
           </Button>
@@ -189,7 +192,7 @@ export function Materials() {
             title="No materials yet"
             description="Add readings and slides to study from, or drop files here. Practice and the tutor cite them."
             action={
-              <Button onClick={() => setAdding(true)}>
+              <Button disabled={archived} onClick={() => setAdding(true)}>
                 <PlusIcon />
                 Add material
               </Button>
@@ -270,7 +273,7 @@ export function Materials() {
                     {formatRelative(m.updatedAt)}
                   </TableCell>
                   <TableCell>
-                    <RowActions label={`Actions for ${m.title}`}>
+                    <RowActions label={`Actions for ${m.title}`} disabled={archived}>
                       <DropdownMenuItem onSelect={() => navigate(`/materials/${m.id}`)}>
                         <BookOpenIcon />
                         Open
@@ -295,7 +298,7 @@ export function Materials() {
             </TableBody>
           </Table>
         )}
-        {!empty && !pages.error && (
+        {!empty && !pages.error && !archived && (
           <button
             type="button"
             onClick={() => setAdding(true)}

@@ -10,7 +10,7 @@ import {
 } from '../../shared/contracts/workspace';
 import { courses, preferences, topics, workspaces } from '../db/schema';
 import type { ReadDb, SocketDb, Transaction } from '../db/client';
-import { ApiError, conflict, notFound } from '../errors';
+import { ApiError, archived, conflict, notFound } from '../errors';
 import { operation } from './learning';
 
 const scope = (workspaceId: string, id: string) => and(eq(courses.workspaceId, workspaceId), eq(courses.id, id));
@@ -118,6 +118,11 @@ export async function updateCourse(db: SocketDb, workspaceId: string, id: string
     operationId ?? crypto.randomUUID(),
     { action: 'course-metadata', id, input },
     async tx => {
+      // An archived course is read-only: it can be restored, and only then renamed or described.
+      if (patch.archived !== false && (patch.name !== undefined || patch.description !== undefined)) {
+        const current = await getCourse(tx, workspaceId, id);
+        if (current.archived) throw archived();
+      }
       const [course] = await tx
         .update(courses)
         .set({ ...patch, revision: sql`${courses.revision} + 1`, updatedAt: new Date() })

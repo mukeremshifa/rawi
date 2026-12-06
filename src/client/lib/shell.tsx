@@ -32,3 +32,7 @@ export function usePageMeta(meta: PageMeta) {
 export function ShellProvider({ value, children }: { value: (meta: PageMeta | null) => void; children: ReactNode }) {
   return <ShellContext.Provider value={value}>{children}</ShellContext.Provider>;
 }
+
+/** Whether the page's course is archived, so it can turn off the controls that change it. */
+export const ArchivedContext = createContext(false);
+export const useArchived = () => useContext(ArchivedContext);
