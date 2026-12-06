@@ -1,5 +1,6 @@
 import type { Difficulty, QuestionFormat } from '../../../shared/domain/types';
 import type { FactKind } from '../knowledge/types';
+import { blankForm } from '../../../shared/domain/marking';
 
 /**
  * Questions built by code from a section's facts. No model is called: a cloze blanks a term the
@@ -207,7 +208,7 @@ export function clozes(facts: Fact[], keyTerms: string[]): Built[] {
           blockIds: f.blockIds,
           prompt: 'Fill in the number.',
           template: sentence(f.text.slice(0, written.index) + '___' + f.text.slice(written.index! + written[0].length)),
-          blanks: [[written[0], String(f.value)]],
+          blanks: [distinctAnswers([written[0], String(f.value)])],
           explanation: sentence(f.text),
         });
     } else if (f.kind === 'fact') {
@@ -223,7 +224,7 @@ export function clozes(facts: Fact[], keyTerms: string[]): Built[] {
         blockIds: f.blockIds,
         prompt: 'Fill in the missing term.',
         template: sentence(f.text.slice(0, at.index) + '___' + f.text.slice(at.index + at[0].length)),
-        blanks: [[at[0], term]],
+        blanks: [distinctAnswers([at[0], term])],
         explanation: sentence(f.text),
       });
     }
@@ -387,4 +388,9 @@ export function buildAll(formats: QuestionFormat[], own: Fact[], siblings: Fact[
   if (formats.includes('ordering')) out.push(...orderings(own));
   if (formats.includes('multiple-choice')) out.push(...choices(own, siblings));
   return out;
+}
+
+/** A blank's accepted answers, each kept once: the wording as written in the material goes first. */
+function distinctAnswers(answers: string[]) {
+  return answers.filter((a, i) => answers.findIndex(b => blankForm(b) === blankForm(a)) === i);
 }
