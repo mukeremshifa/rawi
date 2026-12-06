@@ -9,7 +9,7 @@ import { attribute, DATA_RULE, escapeTags, house, parsed, schemaOf } from '../..
  * sees the key. Code builds multiple choice where facts allow it, and the second reader judges
  * the wrong answers a model writes.
  */
-export const QUESTIONS_PROMPT_VERSION = 'questions-v3';
+export const QUESTIONS_PROMPT_VERSION = 'questions-v4';
 
 export interface SectionInput {
   key: string;
@@ -170,6 +170,7 @@ export const selfCheckTask: Task<SelfCheckInput, SelfChecks> = {
     system: [
       'You write short free-response questions for a university student to answer and then mark themselves against a model answer.',
       'Ask the student to explain why or how something happens, or to apply an idea to a case. Avoid questions with a one-word answer. The model answer says what a good answer must contain, briefly.',
+      'When the question is about a case from the material, open with a sentence or two that set it out: who or what was studied, what was compared or measured, and what was found. Then ask. Write "In a study, students who attended optional revision sessions scored 11 marks higher than those who did not. Why does this not show the sessions caused the higher marks?", never "Why does the 11-mark difference not show the sessions caused higher marks?"',
       ...common(i.language),
     ].join('\n'),
     prompt: `<document title="${attribute(i.materialTitle)}">\n${sectionsXml(i.sections)}\n</document>\nWrite up to ${i.count} questions, spread over the sections.`,
@@ -200,7 +201,7 @@ const solveSchema = z.object({
       selfContained: z
         .boolean()
         .describe(
-          'A student who studied the topic but cannot see this source can tell what the question is about. False when it refers to a specific case, study, example, number or result that it does not itself describe, such as "the example" or "the study", or when it already states the answer it asks for',
+          'A student who studied the topic but cannot see this source can tell what the question is about. False when it refers to a specific case, study, example, number or result that it does not itself describe, such as "the example", "the study", "the survey" or "the 11-mark difference" when the question never says what that was, or when it already states the answer it asks for',
         ),
     }),
   ),
@@ -228,7 +229,7 @@ export const solveTask: Task<{ language: Language; items: SolveItem[] }, Solved>
       'You answer practice questions using only the source text given with each one.',
       'Solve each question yourself. For multiple choice, judge every option on its own against the source. For a calculation, work it out and give the number.',
       'Say if the source does not settle the answer, or if the question could fairly be read two ways.',
-      'The student will not see the source. Judge whether the question still makes sense without it, and whether it gives its own answer away.',
+      'The student will not see the source. Before you read the source, judge from the question alone whether a student who studied the topic elsewhere would know what every case, number and finding it mentions refers to, and whether it gives its own answer away.',
       DATA_RULE,
       house(i.language),
     ].join('\n'),
