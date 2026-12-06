@@ -24,6 +24,7 @@ import type { Course } from '@shared/contracts/workspace';
 import type { CorrectionResult, OutlineCorrection, OutlineTopic, OutlineView } from '@shared/contracts/outline';
 
 import { DueLabel, MODE_LABEL, VERSION_STATUS_LABEL, formatRelative, formatRelativeInline } from '@/components/domain';
+import { useArchived } from '@/lib/shell';
 import { Page, PageHeader, Section } from '@/components/layout';
 import { ErrorState, LoadingState, PageLoading } from '@/components/states';
 import { useConfirm } from '@/components/ui/alert-dialog';
@@ -185,7 +186,8 @@ export function CourseOverview() {
       !info.archived &&
       !(await confirm({
         title: `Archive ${info.name}?`,
-        description: 'It leaves your active courses. Everything in it is kept, and you can restore it any time.',
+        description:
+          'It leaves your active courses and can be read but not changed. Everything in it is kept, and you can restore it any time.',
         confirmLabel: 'Archive course',
       }))
     )
@@ -403,6 +405,8 @@ function DropTarget({
 }) {
   const input = useRef<HTMLInputElement>(null);
   const [over, setOver] = useState(false);
+  // Nothing is added to an archived course.
+  const archived = useArchived();
   const drop = (e: DragEvent) => {
     if (!dragHasFiles(e)) return;
     e.preventDefault();
@@ -410,6 +414,7 @@ function DropTarget({
     setOver(false);
     onFiles(Array.from(e.dataTransfer.files));
   };
+  if (archived) return null;
   return (
     <section
       aria-label={title}
@@ -635,6 +640,8 @@ function OutlineSection({
   onView: (view: OutlineView) => void;
 }) {
   const save = useSave();
+  // The plan of an archived course is read as it stands.
+  const archived = useArchived();
   const [renaming, setRenaming] = useState<string | null>(null);
   const [merging, setMerging] = useState<OutlineTopic | null>(null);
   const [adding, setAdding] = useState(false);
@@ -731,35 +738,37 @@ function OutlineSection({
                 {!item.readable && <span>Nothing to read yet</span>}
               </span>
             </div>
-            <RowActions label={`Change ${topic.title}`}>
-              <DropdownMenuItem onSelect={() => setRenaming(topic.id)}>
-                <PencilIcon />
-                Rename
-              </DropdownMenuItem>
-              <DropdownMenuItem
-                disabled={index === 0}
-                onSelect={() => correct({ action: 'move', topicId: topic.id, step: -1 })}
-              >
-                <ArrowUpIcon />
-                Move up
-              </DropdownMenuItem>
-              <DropdownMenuItem
-                disabled={index === view.topics.length - 1}
-                onSelect={() => correct({ action: 'move', topicId: topic.id, step: 1 })}
-              >
-                <ArrowDownIcon />
-                Move down
-              </DropdownMenuItem>
-              <DropdownMenuItem disabled={view.topics.length < 2} onSelect={() => setMerging(topic)}>
-                <CombineIcon />
-                Merge into another topic
-              </DropdownMenuItem>
-              <DropdownMenuSeparator />
-              <DropdownMenuItem destructive onSelect={() => correct({ action: 'remove', topicId: topic.id })}>
-                <Trash2Icon />
-                Remove
-              </DropdownMenuItem>
-            </RowActions>
+            {!archived && (
+              <RowActions label={`Change ${topic.title}`}>
+                <DropdownMenuItem onSelect={() => setRenaming(topic.id)}>
+                  <PencilIcon />
+                  Rename
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  disabled={index === 0}
+                  onSelect={() => correct({ action: 'move', topicId: topic.id, step: -1 })}
+                >
+                  <ArrowUpIcon />
+                  Move up
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  disabled={index === view.topics.length - 1}
+                  onSelect={() => correct({ action: 'move', topicId: topic.id, step: 1 })}
+                >
+                  <ArrowDownIcon />
+                  Move down
+                </DropdownMenuItem>
+                <DropdownMenuItem disabled={view.topics.length < 2} onSelect={() => setMerging(topic)}>
+                  <CombineIcon />
+                  Merge into another topic
+                </DropdownMenuItem>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem destructive onSelect={() => correct({ action: 'remove', topicId: topic.id })}>
+                  <Trash2Icon />
+                  Remove
+                </DropdownMenuItem>
+              </RowActions>
+            )}
           </div>
           {current && <CurrentTopic courseId={courseId} item={item} view={view} />}
         </div>
@@ -773,7 +782,8 @@ function OutlineSection({
         empty ? undefined : `${plan.total} ${plan.total === 1 ? 'topic' : 'topics'}, in the order to study them`
       }
       actions={
-        !empty && (
+        !empty &&
+        !archived && (
           <>
             {/* Topics are worked out from the materials when there is no syllabus, and can be worked out again. */}
             {!view.syllabus && (
@@ -881,6 +891,7 @@ function OutlineSection({
 /** The open card for the topic to study next: what it is, how much there is to read, and the way in. */
 function CurrentTopic({ courseId, item, view }: { courseId: string; item: PlanTopic; view: OutlineView }) {
   const practice = useTopicPractice(courseId, item.topic.id);
+  const archived = useArchived();
   const topic = item.topic;
   const reading = topic.places.filter(p => p.depth !== 'mentions').length;
   const builds = topic.buildsOn.map(id => view.topics.find(t => t.id === id)?.title).filter(Boolean);
@@ -912,7 +923,7 @@ function CurrentTopic({ courseId, item, view }: { courseId: string; item: PlanTo
         <Button
           variant="secondary"
           loading={practice.starting}
-          disabled={!reading}
+          disabled={!reading || archived}
           onClick={() => void practice.start()}
         >
           {item.state === 'new' ? 'I know this, check me' : 'Practise'}

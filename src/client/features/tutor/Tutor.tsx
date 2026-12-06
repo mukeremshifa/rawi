@@ -67,7 +67,7 @@ import type { ScopeView } from '@shared/contracts/outline';
 import { useApi, useApiAll, useApiPages, useSave, useSeed } from '@/lib/data';
 import { useUnsentGuard } from '@/lib/hooks';
 import { activityKeys, keys } from '@/lib/query';
-import { usePageMeta } from '@/lib/shell';
+import { useArchived, usePageMeta } from '@/lib/shell';
 import { cn } from '@/lib/utils';
 
 const ACTIONS = [
@@ -118,6 +118,7 @@ export function TutorLibrary() {
   const { id = '' } = useParams();
   const [params] = useSearchParams();
   const [status, setStatus] = useState<'active' | 'archived'>('active');
+  const archived = useArchived();
   const [query, setQuery] = useState('');
   const sessions = useApiPages<TutorSession, 'sessions'>(`/v1/courses/${id}/tutor`, 'sessions');
   const ai = useApi<AiStatusView>('/v1/ai/status', { staleTime: 5 * 60_000 });
@@ -134,7 +135,7 @@ export function TutorLibrary() {
         title="Tutor"
         description="Work through a topic with a tutor that answers from your materials and says when it goes beyond them."
         actions={
-          <Button size="lg" onClick={() => setCreating(true)}>
+          <Button size="lg" disabled={archived} onClick={() => setCreating(true)}>
             <PlusIcon />
             New session
           </Button>
@@ -233,7 +234,7 @@ export function TutorLibrary() {
         </div>
         <TutorNotes courseId={id} className="lg:border-l lg:pl-gutter" />
       </div>
-      <NewSessionDialog courseId={id} open={creating} onOpenChange={setCreating} />
+      <NewSessionDialog courseId={id} open={creating && !archived} onOpenChange={setCreating} />
     </Page>
   );
 }
@@ -461,6 +462,7 @@ export function Tutor() {
   // A new session arrives with its detail, so it is not read again straight away.
   const data = useApi<TutorDetail>(`/v1/tutor/${id}`, { staleTime: 5_000 });
   const save = useSave();
+  const courseArchived = useArchived();
   const [text, setText] = useState('');
   const [action, setAction] = useState('message');
   const [renaming, setRenaming] = useState<string | null>(null);
@@ -598,7 +600,7 @@ export function Tutor() {
     );
   const d = data.data,
     s = d.session;
-  const closed = s.archived || !!s.endedAt;
+  const closed = s.archived || !!s.endedAt || courseArchived;
   const meta = (patch: { title?: string; archived?: boolean }) =>
     send(
       {
@@ -908,9 +910,11 @@ export function Tutor() {
             )}
             {closed ? (
               <p className="text-muted-foreground text-sm">
-                {s.archived
-                  ? 'Restore this session to add questions.'
-                  : 'This session has ended. Start a new one to keep going.'}
+                {courseArchived
+                  ? 'Restore the course to keep going.'
+                  : s.archived
+                    ? 'Restore this session to add questions.'
+                    : 'This session has ended. Start a new one to keep going.'}
               </p>
             ) : (
               <>

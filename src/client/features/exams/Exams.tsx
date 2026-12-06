@@ -27,6 +27,7 @@ import {
   NAVIGATION_LABEL,
   TIMING_LABEL,
 } from '@/components/domain';
+import { useArchived } from '@/lib/shell';
 import { Page, PageHeader } from '@/components/layout';
 import { EmptyState, ErrorState } from '@/components/states';
 import { Button } from '@/components/ui/button';
@@ -87,6 +88,7 @@ export function Exams() {
   const [params] = useSearchParams();
   const navigate = useNavigate();
   const planned = params.get('plannedSessionId');
+  const archived = useArchived();
   const [status, setStatus] = useState<'false' | 'true'>('false');
   const library = useApiPages<SavedExam, 'exams'>(`/v1/courses/${id}/exams?limit=100`, 'exams');
   const planner = useApi<PlannerView>('/v1/planner');
@@ -153,7 +155,7 @@ export function Exams() {
         title="Exams"
         description="Timed rehearsals with no feedback until you submit the whole paper."
         actions={
-          <Button size="lg" onClick={() => setEditing(blank())}>
+          <Button size="lg" disabled={archived} onClick={() => setEditing(blank())}>
             <PlusIcon />
             New rehearsal
           </Button>
@@ -209,7 +211,7 @@ export function Exams() {
             }
             action={
               status === 'false' ? (
-                <Button variant="secondary" onClick={() => setEditing(blank())}>
+                <Button variant="secondary" disabled={archived} onClick={() => setEditing(blank())}>
                   <PlusIcon />
                   New rehearsal
                 </Button>
@@ -226,12 +228,12 @@ export function Exams() {
                 actions={
                   <>
                     {!e.archived && (
-                      <Button variant="secondary" size="sm" disabled={save.busy} onClick={() => start(e)}>
+                      <Button variant="secondary" size="sm" disabled={save.busy || archived} onClick={() => start(e)}>
                         <PlayIcon />
                         Start
                       </Button>
                     )}
-                    <RowActions label={`Actions for ${e.config.name}`}>
+                    <RowActions label={`Actions for ${e.config.name}`} disabled={archived}>
                       <DropdownMenuItem onSelect={() => setRenaming(e)}>
                         <PencilIcon />
                         Rename

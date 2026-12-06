@@ -14,3 +14,5 @@ export const conflict = () =>
     'revision_conflict',
     'This record changed elsewhere. Review the latest version before saving again.',
   );
+export const archived = () =>
+  new ApiError(409, 'course_archived', 'This course is archived. Restore it to make changes.');

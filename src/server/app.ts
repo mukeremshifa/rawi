@@ -23,6 +23,7 @@ import { supportRoutes } from './routes/support';
 import { aiRoutes } from './routes/ai';
 import { agentRoutes } from './routes/agent';
 import { languageRoutes } from './routes/language';
+import { refuseArchived } from './archived';
 
 export const api = new Hono<BackendContext>();
 api.use('*', async (c, next) => {
@@ -151,6 +152,7 @@ app.use('*', async (c, next) => {
   if (c.req.path !== '/api/v1/me') c.set('workspaceId', await workspaceOf(c, session.user.id));
   await next();
 });
+app.use('*', refuseArchived);
 app.route('/', accountRoutes);
 app.route('/', coursesRoutes);
 app.route('/', materialsRoutes);

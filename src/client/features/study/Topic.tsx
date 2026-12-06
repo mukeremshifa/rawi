@@ -5,6 +5,7 @@ import type { OutlineView, TopicStudy } from '@shared/contracts/outline';
 import { MASTERY_LABEL } from '@shared/domain/mastery';
 
 import { Page } from '@/components/layout';
+import { useArchived } from '@/lib/shell';
 import { MasteryMeter } from '@/components/Meter';
 import { EmptyState, ErrorState, PageLoading } from '@/components/states';
 import { Badge } from '@/components/ui/badge';
@@ -34,6 +35,7 @@ export function TopicPage() {
   const progress = useApi<ProgressData>('/v1/progress');
   const study = useApi<TopicStudy>(`/v1/courses/${id}/topics/${topicId}/study`);
   const practice = useTopicPractice(id, topicId);
+  const archived = useArchived();
   const plan = useMemo(
     () => (outline.data ? studyPlan(outline.data.topics, progress.data?.mastery ?? []) : null),
     [outline.data, progress.data],
@@ -85,7 +87,12 @@ export function TopicPage() {
   const leadsTo = plan.items.filter(i => i.topic.buildsOn.includes(topicId));
   const tutor = `/course/${id}/tutor?topicId=${topicId}`;
   const practiseButton = (size: 'lg' | 'md' = 'lg') => (
-    <Button size={size} loading={practice.starting} disabled={!s.sections.length} onClick={() => void practice.start()}>
+    <Button
+      size={size}
+      loading={practice.starting}
+      disabled={!s.sections.length || archived}
+      onClick={() => void practice.start()}
+    >
       <PlayIcon />
       {item.state === 'new' ? 'Practise' : 'Practise again'}
     </Button>

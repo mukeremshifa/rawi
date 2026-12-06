@@ -4,6 +4,7 @@ import { BookOpenIcon, SearchIcon } from 'lucide-react';
 import { FIRST_LANGUAGES, type GlossaryEntry, type GlossaryView } from '@shared/contracts/language';
 
 import { Page, PageHeader } from '@/components/layout';
+import { useArchived } from '@/lib/shell';
 import { EmptyState, ErrorState, PageLoading } from '@/components/states';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -60,6 +61,7 @@ export function Glossary() {
   const language = useFirstLanguage();
   const view = useApi<GlossaryView>(language ? `/v1/courses/${id}/glossary?language=${language}` : null);
   const save = useSave();
+  const archived = useArchived();
   const [filter, setFilter] = useState('');
   const shown = useMemo(() => {
     const q = filter.trim().toLowerCase();
@@ -96,7 +98,7 @@ export function Glossary() {
         description={`Terms your materials define, with the material's own definition and a gloss in ${name}. Checks stay in English. Opening a gloss during a question records it as language support.`}
         actions={
           view.data.missing > 0 && (
-            <Button onClick={build} disabled={save.busy}>
+            <Button onClick={build} disabled={save.busy || archived}>
               {save.busy ? 'Writing glosses' : `Write ${name} glosses (${view.data.missing})`}
             </Button>
           )
