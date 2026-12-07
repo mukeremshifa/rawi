@@ -14,7 +14,7 @@ import { databaseUrl, socketDb, transaction, type ReadDb, type SocketDb, type Tr
 import type { BackendBindings } from '../../config';
 import { ApiError } from '../../errors';
 import { AiFailed, embed, funding, run, type CallContext } from '../../ai/engine';
-import { PREFERENCE } from '../../ai/catalog';
+import { PREFERENCE, route } from '../../ai/catalog';
 import type { Language } from '../../ai/types';
 import { blockMarkdown, spansText } from '../../../shared/domain/document-text';
 import { versionBlocks, type SectionBlock } from '../outline/sections';
@@ -393,15 +393,29 @@ const structure: Stage = async (db, _env, _ctx, job) => {
   let reused = 0;
   await transaction(db, async tx => {
     const prior = await tx.select().from(sections).where(eq(sections.versionId, job.versionId));
-    const priorChunks = await tx
-      .select({
-        text: knowledgeChunks.text,
-        model: knowledgeChunks.embeddingModel,
-        embedding: sql<string | null>`${knowledgeChunks.embedding}::text`,
-      })
-      .from(knowledgeChunks)
-      .where(eq(knowledgeChunks.versionId, job.versionId));
-    const reuseEmbedding = new Map(priorChunks.filter(p => p.embedding && p.model).map(p => [p.text, p]));
+    // Embeddings from this material's earlier reading or earlier versions, for chunks whose heading
+    // and text are unchanged, so a replaced version embeds only what changed.
+    const embedModel = route(PREFERENCE.embed[0] ?? '')?.model;
+    const priorChunks = embedModel
+      ? await tx
+          .selectDistinctOn([knowledgeChunks.heading, knowledgeChunks.text], {
+            heading: knowledgeChunks.heading,
+            text: knowledgeChunks.text,
+            model: knowledgeChunks.embeddingModel,
+            embedding: sql<string>`${knowledgeChunks.embedding}::text`,
+          })
+          .from(knowledgeChunks)
+          .where(
+            and(
+              eq(knowledgeChunks.workspaceId, job.workspaceId),
+              eq(knowledgeChunks.courseId, job.courseId),
+              eq(knowledgeChunks.materialId, job.materialId),
+              eq(knowledgeChunks.embeddingModel, embedModel),
+              sql`${knowledgeChunks.embedding} is not null`,
+            ),
+          )
+      : [];
+    const reuseEmbedding = new Map(priorChunks.map(p => [`${p.heading}\n${p.text}`, p]));
     // Digested sections elsewhere in the workspace with the same text, to copy from.
     const donors = hashes.length
       ? await tx
@@ -504,7 +518,7 @@ const structure: Stage = async (db, _env, _ctx, job) => {
       if (chunks.length)
         await tx.insert(knowledgeChunks).values(
           chunks.map(c => {
-            const keep = reuseEmbedding.get(c.text);
+            const keep = reuseEmbedding.get(`${s.heading}\n${c.text}`);
             return {
               id: crypto.randomUUID(),
               ...scope,

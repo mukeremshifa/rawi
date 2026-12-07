@@ -5,6 +5,7 @@ import { embed, run, type CallContext } from '../../ai/engine';
 import type { Language } from '../../ai/types';
 import type { Citation } from '../../../shared/contracts/document';
 import { blockMarkdown } from '../../../shared/domain/document-text';
+import { reads } from '../../db/reads';
 import { searchConfig } from './language';
 import { answeredTask } from './tasks';
 
@@ -313,14 +314,35 @@ export async function retrieve(env: BackendBindings, ctx: CallContext, opts: Ret
 
   // Everything independent runs together: the focus, the text searches and the materials that
   // cannot be searched yet.
-  const [focus, wide, inCourse, inScope, pendingRows] = await Promise.all([
+  // The searches and the pending list go as one statement, so they share one connection.
+  const [focus, found] = await Promise.all([
     opts.focus ? focusPassage(db, workspaceId, opts.focus) : Promise.resolve(null),
-    q ? textSearch(undefined, 16) : Promise.resolve([]),
-    q ? textSearch(eq(knowledgeChunks.courseId, opts.courseId), 8) : Promise.resolve([]),
-    q && scopeIds ? textSearch(inArray(knowledgeChunks.sectionId, scopeIds), 8) : Promise.resolve([]),
-    db.execute(sql`select m.title from ${materials} m join ${materialVersions} v on v.id = m.current_version_id left join ${ingestJobs} j on j.version_id = v.id
-      where m.workspace_id = ${workspaceId} and m.course_id = ${opts.courseId} and not m.archived and v.status in ('ready', 'partial') and coalesce(j.readiness, 'readable') = 'readable' limit 5`),
+    reads(db, {
+      ...(q && {
+        wide: textSearch(undefined, 16),
+        inCourse: textSearch(eq(knowledgeChunks.courseId, opts.courseId), 8),
+      }),
+      ...(q && scopeIds && { inScope: textSearch(inArray(knowledgeChunks.sectionId, scopeIds), 8) }),
+      pending: db
+        .select({ title: materials.title })
+        .from(materials)
+        .innerJoin(materialVersions, eq(materialVersions.id, materials.currentVersionId))
+        .leftJoin(ingestJobs, eq(ingestJobs.versionId, materialVersions.id))
+        .where(
+          and(
+            eq(materials.workspaceId, workspaceId),
+            eq(materials.courseId, opts.courseId),
+            sql`not ${materials.archived}`,
+            inArray(materialVersions.status, ['ready', 'partial']),
+            sql`coalesce(${ingestJobs.readiness}, 'readable') = 'readable'`,
+          ),
+        )
+        .limit(5),
+    }),
   ]);
+  const wide = found.wide ?? [],
+    inCourse = found.inCourse ?? [],
+    inScope = found.inScope ?? [];
   const textRows = [
     ...new Map([...wide, ...inCourse, ...inScope].sort((a, b) => b.rank - a.rank).map(r => [r.id, r])).values(),
   ];
@@ -505,7 +527,7 @@ export async function retrieve(env: BackendBindings, ctx: CallContext, opts: Ret
     passages,
     verdict,
     missing,
-    pending: (pendingRows.rows as { title: string }[]).map(r => r.title),
+    pending: found.pending.map(r => r.title),
     via,
     outsideScope,
   };
