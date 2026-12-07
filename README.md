@@ -153,7 +153,8 @@ structure, embed, digest, figures and repair. Structure splits the version
 into sections keyed by heading path, each with a content hash, and takes
 facts code can see. Digest writes a summary, key terms and typed facts with a
 confidence for each section. A replaced version digests only the sections
-whose hash changed and copies the rest. Prerequisites between sections are
+whose hash changed and copies the rest, and embeds only passages whose heading
+and text changed. Prerequisites between sections are
 worked out in code from defined terms and references to earlier parts.
 
 A syllabus, one per course, is read into 8 to 20 topics and its assessments.
@@ -303,7 +304,9 @@ the language of the course. Checks and exams stay in English.
   supported right answer never counts as independent.
 - The tutor explains in the first language on request, quoting the material in
   English. A question written in Arabic is rewritten as an English search query
-  on a route that keeps no copy, then answered in Arabic. Asking in Arabic while
+  on a route that keeps no copy, then answered in Arabic. Search by meaning
+  alone finds the right section for most Arabic questions, but the evidence
+  verdict counts the question's own words, so the rewrite stays. Asking in Arabic while
   a bank question waits records language support on it. A reply in another
   language than its passages keeps citations to real passages and is labelled
   as a translation, since it cannot be checked word for word.
@@ -372,20 +375,17 @@ same cases and read side by side.
 ## Remaining work
 
 - Owner decisions: prices and plan numbers.
-- A replaced version embeds the whole document again, not only changed
-  sections. The cost is small.
 - Each database round trip from the development machine takes 100 to 130
   ms, and opening a connection takes several, so a request spends close to a
   second on the database in development. Production should use Hyperdrive and
   Smart Placement, which keep both short. Independent reads are batched into
   one statement with `reads` (`src/server/db/reads.ts`), so a page costs one to
-  three round trips. A tutor reply still makes about a dozen before its first
-  word, and needs about 3.5 seconds to it in development.
+  three round trips. A tutor reply prepares its turn in about 1.3 seconds, and its first word
+  arrives about 2.3 seconds after the question is saved in development. Saving
+  the question is the next place to look.
 - R2 holds objects from before the database reset that no row points to.
 - The seed gives the winds material a figure with a written description, so
   figure retrieval is measured. Describing a real image with the vision route
   still needs an uploaded document with figures to check.
-- Student questions can now be embedded, so the English rewrite of an Arabic
-  question may no longer be needed. Check Arabic search by meaning before
-  retiring it. Also voice, chart specs, shared
-  question pools, organisation policy, illustrations and a topic map.
+- Later: voice, chart specs, shared question pools, organisation policy,
+  illustrations and a topic map.
