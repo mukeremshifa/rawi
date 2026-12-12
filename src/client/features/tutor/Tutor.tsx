@@ -75,7 +75,6 @@ const ACTIONS = [
   { value: 'explain', label: 'Explain it' },
   { value: 'example', label: 'Give an example' },
   { value: 'hint', label: 'Give me a hint' },
-  { value: 'check', label: 'Check my understanding' },
   { value: 'simpler', label: 'Make it simpler' },
 ];
 const GROUNDING_LABEL: Record<string, string> = {
@@ -333,6 +332,8 @@ function NewSessionDialog({
   const [scopeError, setScopeError] = useState('');
   // A session from a section or a saved answer needs no topic: it takes the section's, if there is one.
   const fromSource = !!(params.get('blockIds') || params.get('attemptId'));
+  // With a topic chosen, the title is optional and the session takes the topic's name.
+  const named = fromSource ? 'the section' : topicId === 'course' ? 'the course' : topicId ? 'the topic' : '';
   const create = async () => {
     // A session on the whole course works on the course scope, made on first use.
     let scopeId = params.get('scopeId');
@@ -405,9 +406,9 @@ function NewSessionDialog({
           <DialogBody>
             <Field
               label="Title"
-              required={!fromSource}
-              optional={fromSource}
-              description={fromSource ? 'Leave it empty to name the session after the section.' : undefined}
+              required={!named}
+              optional={!!named}
+              description={named ? `Leave it empty to name the session after ${named}.` : undefined}
             >
               <Input
                 autoFocus
@@ -438,7 +439,7 @@ function NewSessionDialog({
             <Button type="button" variant="secondary" disabled={save.busy} onClick={() => onOpenChange(false)}>
               Cancel
             </Button>
-            <Button type="submit" loading={save.busy} disabled={!fromSource && (!title.trim() || !topicId)}>
+            <Button type="submit" loading={save.busy} disabled={!fromSource && !topicId}>
               {save.status === 'failed' ? 'Retry' : 'Start session'}
             </Button>
           </DialogFooter>
@@ -760,7 +761,11 @@ export function Tutor() {
                       initial={data.data.runs?.find(r => r.id === m.provenance!.check!.runId)}
                       initialAt={data.dataUpdatedAt}
                       closed={closed}
-                      onChecked={() => void data.refetch()}
+                      onChecked={right => {
+                        // A wrong answer gets the tutor's reply straight away. A right one brings the next step.
+                        if (right || busy) void data.refetch();
+                        else quick('Talk me through that question.', 'discuss');
+                      }}
                     />
                   )}
                   {tutor && (
@@ -946,7 +951,11 @@ export function Tutor() {
                   placeholder="Ask about this topic"
                   onChange={e => setText(e.target.value)}
                   onKeyDown={e => {
-                    if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) e.currentTarget.form?.requestSubmit();
+                    // Enter sends and Shift with Enter adds a line. Nothing sends while an input method is
+                    // still composing a word, as when typing Arabic.
+                    if (e.key !== 'Enter' || e.shiftKey || e.nativeEvent.isComposing || e.keyCode === 229) return;
+                    e.preventDefault();
+                    e.currentTarget.form?.requestSubmit();
                   }}
                 />
                 <div className="flex items-center gap-tight">
@@ -1177,7 +1186,8 @@ function CheckCard({
   initial?: LearningRun;
   initialAt: number;
   closed: boolean;
-  onChecked: () => void;
+  /** Called with whether the answer earned every mark. */
+  onChecked: (right: boolean) => void;
 }) {
   const { user } = useAccount();
   const run = useApi<LearningRun>(`/v1/runs/${runId}`, { initialData: initial, initialDataUpdatedAt: initialAt });
@@ -1191,32 +1201,27 @@ function CheckCard({
     item = r.items[position];
   if (!item) return null;
   const answer = draft ?? item.response;
-  // The answer is saved, then checked, each against the run's latest revision.
+  // The answer goes with the check, so saving and marking it is one request.
   const check = async () => {
     setChecking(true);
     setError('');
     try {
-      const saved = await request<LearningRun>(
-        `/v1/runs/${runId}/answers`,
+      const checked = await request<LearningRun>(
+        `/v1/runs/${runId}/transition`,
         user.id,
         {
           operationId: crypto.randomUUID(),
           expectedRevision: r.revision,
-          position,
-          answers: [{ itemId, response: answer }],
+          itemId,
+          action: 'check',
+          ...(draft ? { answers: [{ itemId, response: draft }] } : {}),
         },
-        'PUT',
+        'POST',
       );
-      run.setData(
-        await request<LearningRun>(
-          `/v1/runs/${runId}/transition`,
-          user.id,
-          { operationId: crypto.randomUUID(), expectedRevision: saved.revision, itemId, action: 'check' },
-          'POST',
-        ),
-      );
+      run.setData(checked);
       setDraft(undefined);
-      onChecked();
+      const marked = checked.items.find(i => i.id === itemId)?.feedback;
+      onChecked(!!marked && marked.marksAwarded >= marked.marksAvailable);
     } catch (e) {
       setError(errorMessage(e));
       void run.refetch();
