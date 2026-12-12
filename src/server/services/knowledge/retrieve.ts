@@ -56,9 +56,9 @@ export interface Retrieval {
   pending: string[];
   via: string[];
   /**
-   * Evidence was found beyond the scope and the reply leans on it: some passages lie outside the scope,
-   * and the scope's own passages are missing or do not cover the question. Each passage says whether
-   * it is in the scope, so the reply names the ones that are not.
+   * Evidence was found beyond the scope and the reply may need it: some passages lie outside the scope,
+   * and the scope's own passages are missing or do not cover the question. It shapes the prompt only.
+   * Whether a reply went beyond the scope is decided from the passages it cites.
    */
   outsideScope: boolean;
 }
