@@ -308,7 +308,8 @@ try {
           scopeId: scope.id,
           ...(focus ? { source: focus } : {}),
         });
-        let ordinal = 0;
+        // History follows the opening a section session starts with.
+        let ordinal = session.messages.length;
         for (const [student, tutor] of c.history ?? [])
           for (const [role, text] of [
             ['student', student],

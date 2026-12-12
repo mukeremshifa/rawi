@@ -251,13 +251,8 @@ export async function createSession(
     }
     const focus = input.source ? await citationBlocks(tx, workspaceId, courseId, input.source) : null;
     const heading = focus?.blocks.find(b => b.type === 'heading');
-    const title = (
-      input.title ||
-      topicLabel ||
-      (heading?.type === 'heading' ? spansText(heading.content.spans) : '') ||
-      focus?.title ||
-      'Tutor session'
-    ).slice(0, 200);
+    const headingText = heading?.type === 'heading' ? spansText(heading.content.spans) : '';
+    const title = (input.title || topicLabel || headingText || focus?.title || 'Tutor session').slice(0, 200);
     if (!topicId && !scopeId && !input.source && !review)
       throw new ApiError(400, 'invalid_input', 'Choose a topic, or start the session from a section of a material.');
     const [saved] = await tx
@@ -277,9 +272,11 @@ export async function createSession(
       .onConflictDoNothing()
       .returning();
     if (!saved) throw notFound();
-    // The ranking written into the opening is the one the first step comes from.
-    const ranking = input.guided ? await ranked(tx, saved) : undefined;
-    if (ranking)
+    // A guided, topic or section session opens with what it will work on, written by code. One that
+    // reviews a saved answer starts from that answer instead. The ranking written into the opening is
+    // the one the first step comes from.
+    const ranking = input.guided || (!review && (topicId || input.source)) ? await ranked(tx, saved) : undefined;
+    if (ranking && (input.guided || ranking.list.length))
       await tx.insert(tutorMessages).values({
         id: crypto.randomUUID(),
         workspaceId,
@@ -288,7 +285,7 @@ export async function createSession(
         ordinal: 0,
         role: 'tutor',
         state: 'complete',
-        text: opening(ranking, topicLabel ?? title),
+        text: opening(ranking, headingText || topicLabel || focus?.title || title),
         operationId: crypto.randomUUID(),
         provenance: { model: 'none', stage: 'orient', citations: [], droppedCitations: 0 },
       });
