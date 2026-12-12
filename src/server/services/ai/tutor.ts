@@ -51,7 +51,7 @@ import { localISO } from '../../../shared/domain/planner';
 import { draw, type Weighted } from '../questions/bank';
 import { scopeSections } from '../scopes';
 
-export const TUTOR_PROMPT_VERSION = 'tutor-v8';
+export const TUTOR_PROMPT_VERSION = 'tutor-v9';
 /** Turns sent verbatim. Older turns travel as a short summary. */
 const RECENT_TURNS = 6;
 /** Characters of scope digest, prerequisite context and learner state. Passages have their own budget. */
@@ -122,7 +122,7 @@ const ACTION_NOTE: Record<Action, string> = {
 const EVIDENCE_NOTE: Record<Verdict, (missing: string[]) => string> = {
   sufficient: () => '',
   partial: missing =>
-    `The passages cover only part of this message. They do not mention: ${missing.join(', ')}. Answer the part they cover, and say plainly that the materials do not cover the rest before offering any general help.`,
+    `The passages cover only part of this message. They do not mention: ${missing.join(', ')}. Answer the part they cover, and say plainly that the materials do not cover the rest before offering any general help. Do not cite a passage that only touches the question without answering it.`,
   absent: () => 'The passages do not cover this message. Say so plainly before offering any general help.',
   conversational: () => 'This message needs no course material. Reply to it briefly and keep the session moving.',
 };
@@ -151,7 +151,7 @@ export const tutorTask: Task<TutorInput, string> = {
       'You are Rawi, a patient tutor helping a university student with their course.',
       'Teach through short turns: explain, give examples, offer hints and check understanding. Adapt to what the student actually says.',
       'Rules:',
-      '1. When a statement relies on a passage, cite it straight after the statement as [[passage-id]], using only ids of supplied passages. Never invent an id. The student sees only the citation mark, so never write a passage id, a passage number or the word passage in a sentence.',
+      '1. When a statement relies on a passage, cite it straight after the statement as [[passage-id]], using only ids of supplied passages. Cite a passage only when it supports the statement, never because it shares a word with the question. Never invent an id. The student sees only the citation mark, so never write a passage id, a passage number or the word passage in a sentence.',
       '2. Before you say something the passages do not support, tell the student in your own words that it goes beyond their materials.',
       '3. If the passages do not cover what the student asked, say plainly that their materials do not cover it before offering any general help.',
       '4. When the student answers a question, judge the substance. Only call an answer correct if it is correct and complete. Name what is right, what is missing and what is wrong.',
@@ -161,7 +161,7 @@ export const tutorTask: Task<TutorInput, string> = {
       `8. ${DATA_RULE}`,
       `9. ${house(i.replyIn ?? i.language)}`,
       '10. A hint is a nudge. Never state the answer in a hint, and never answer a question you set the student.',
-      '11. When the student is working on a scope, keep to it. When a passage comes from outside it, say so in one short clause and name where it is. Never pretend the answer is in the scope.',
+      '11. When the student is working on a scope, such as a topic, keep to it. When you rely on a passage from another part of the course, say where it comes from in one short clause, as a teacher would, such as "This part comes from Membranes and transport". Never say "scope" or "your current scope" to the student, and never talk about searches or retrieval. Never pretend the answer is in the scope.',
       '12. When the student seems ready, suggest practising the scope with questions.',
       '13. Write a formula as LaTeX between single dollar signs, such as $\\bar{x}$. Put a longer formula on its own line between $$ signs.',
       '14. Never ask again a question the student has just answered correctly. Move on to the next idea, a harder case, or why it holds.',
@@ -204,8 +204,8 @@ export const tutorTask: Task<TutorInput, string> = {
         : EVIDENCE_NOTE[i.evidence.verdict](i.evidence.missing),
       i.evidence.outsideScope && i.scope
         ? i.passages.some(p => !p.focus && p.inScope)
-          ? `Passages marked scope="outside" are not part of ${escapeTags(i.scope.name)}. When you rely on one, say so in one short clause and name its material. The other passages are part of it.`
-          : `None of these passages is in ${escapeTags(i.scope.name)}. Say so, and name the material they come from.`
+          ? `Passages marked scope="outside" are not part of ${escapeTags(i.scope.name)}. When you rely on one, say in one short clause where that part comes from, naming its material, as rule 11 shows. The other passages are part of it.`
+          : `None of these passages is part of ${escapeTags(i.scope.name)}. Say in one short clause where the answer comes from, naming the material, as rule 11 shows.`
         : '',
       i.check
         ? i.check.result
@@ -555,7 +555,6 @@ export async function streamReply(
       raw: '',
       passages: [] as Passage[],
       verdict: 'sufficient' as Verdict,
-      outside: false,
       session: null as typeof tutorSessions.$inferSelect | null,
       model: '',
       callId: '',
@@ -579,7 +578,6 @@ export async function streamReply(
         ...partial,
         passages: [...input.anchor, ...input.passages],
         verdict: found.verdict,
-        outside: found.outsideScope,
         session,
       };
       if (found.verdict === 'absent' && !input.notes) {
@@ -634,7 +632,6 @@ export async function streamReply(
         raw,
         [...input.anchor, ...input.passages],
         found.verdict,
-        found.outsideScope,
         model || null,
         callId || null,
         'complete',
@@ -668,7 +665,6 @@ export async function streamReply(
               text,
               partial.passages,
               partial.verdict,
-              partial.outside,
               partial.model || null,
               partial.callId || null,
               stopped ? 'cancelled' : 'interrupted',
@@ -1176,7 +1172,6 @@ async function publish(
   raw: string,
   passages: Passage[],
   verdict: Verdict,
-  outsideScope: boolean,
   model: string | null,
   callId: string | null,
   state: 'complete' | 'cancelled' | 'interrupted',
@@ -1203,13 +1198,17 @@ async function publish(
       !checked.citations.length && (verdict === 'sufficient' || verdict === 'partial')
         ? passages.filter(p => !p.earlier).slice(0, ATTACHED_SOURCES)
         : [];
+    // The reply goes beyond the scope only when a passage it cites lies outside it. Retrieval may have
+    // found such passages, but a reply that cites only the scope's own sections stays inside it.
+    const cited = checked.citations.map(id => passages.find(p => p.id === id)!);
+    const outsideScope = cited.some(p => !p.focus && !p.inScope);
     const provenance: TutorMessageProvenance = {
       model: model ?? 'none',
       stage,
       ...(checked.grounding ? { grounding: checked.grounding } : {}),
       droppedCitations: checked.dropped + checked.unsupported,
       ...(outsideScope ? { outsideScope } : {}),
-      citations: [...checked.citations.map(id => cite(passages.find(p => p.id === id)!)), ...attached.map(cite)],
+      citations: [...cited, ...attached].map(cite),
       ...(attached.length ? { attachedSources: attached.length } : {}),
     };
     const [last] = await tx
