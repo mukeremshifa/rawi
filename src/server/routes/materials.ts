@@ -137,6 +137,16 @@ materialsRoutes.get('/materials/:id/versions/:versionId/blocks', async c =>
     ),
   ),
 );
+materialsRoutes.get('/materials/:id/versions/:versionId/sections', async c =>
+  c.json(
+    await materialService.readSections(
+      c.get('db'),
+      c.get('workspaceId'),
+      uuid.parse(c.req.param('id')),
+      uuid.parse(c.req.param('versionId')),
+    ),
+  ),
+);
 const originalsQuery = z.strictObject({
   checksums: z
     .string()

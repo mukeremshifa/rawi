@@ -1,8 +1,23 @@
 import { transaction } from '../db/client';
 import { and, asc, desc, eq, exists, gt, inArray, ne, sql, type SQL } from 'drizzle-orm';
 import type { z } from 'zod';
-import type { createMaterialInput, materialPatch, materialListInput } from '../../shared/contracts/materials';
-import { materials, materialVersions, blocks, ingestJobs, topicSections, topics, courses } from '../db/schema';
+import type {
+  createMaterialInput,
+  materialPatch,
+  materialListInput,
+  ReaderSection,
+} from '../../shared/contracts/materials';
+import {
+  materials,
+  materialVersions,
+  blocks,
+  ingestJobs,
+  topicSections,
+  topics,
+  courses,
+  facts,
+  sections,
+} from '../db/schema';
 import {
   blockInput,
   DOCUMENT_SCHEMA_VERSION,
@@ -23,6 +38,7 @@ import { getCourse } from './workspace';
 import { materialTopics, materialTopicsFrom, materialTopicsReads } from './outline/links';
 import { reads, type Rows } from '../db/reads';
 import { afterVersionReady } from './outline/queue';
+import { isTerm } from './language/glossary';
 
 type Db = ReadDb | SocketDb | Transaction;
 /** Provider submissions per version, across the first attempt and retries. */
@@ -464,6 +480,84 @@ export async function readBlocks(
   return {
     blocks: page as DocumentBlock[],
     nextCursor: !query.ids && rows.length > query.limit ? page.at(-1)!.ordinal : null,
+  };
+}
+/** A term as definitions and key terms are compared: lower case, plain words, without a plural s. */
+const termKey = (term: string) =>
+  term
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .trim()
+    .replace(/(?<=\p{L}{3})s$/u, '');
+
+/**
+ * The reader's view of a version's sections: each one's summary and key terms, with a definition
+ * for a term where the course defines it. A definition from the same section comes first, then one
+ * from the same version, then one from the course's other current materials. One round trip.
+ */
+export async function readSections(db: Db, workspaceId: string, materialId: string, versionId: string) {
+  const course = sql`(select v.course_id from ${materialVersions} v where v.workspace_id = ${workspaceId} and v.id = ${versionId})`;
+  const r = await reads(db, {
+    version: db
+      .select({ id: materialVersions.id })
+      .from(materialVersions)
+      .where(
+        and(
+          eq(materialVersions.workspaceId, workspaceId),
+          eq(materialVersions.materialId, materialId),
+          eq(materialVersions.id, versionId),
+        ),
+      ),
+    sections: db
+      .select({
+        id: sections.id,
+        key: sections.key,
+        headingBlockId: sections.headingBlockId,
+        blockIds: sections.blockIds,
+        summary: sections.summary,
+        keyTerms: sections.keyTerms,
+      })
+      .from(sections)
+      .where(
+        and(
+          eq(sections.workspaceId, workspaceId),
+          eq(sections.materialId, materialId),
+          eq(sections.versionId, versionId),
+        ),
+      )
+      .orderBy(asc(sections.ordinal)),
+    definitions: db
+      .select({ term: facts.subject, definition: facts.text, sectionId: facts.sectionId, versionId: facts.versionId })
+      .from(facts)
+      .innerJoin(materials, eq(materials.id, facts.materialId))
+      .where(
+        and(
+          eq(facts.workspaceId, workspaceId),
+          sql`${facts.courseId} = ${course}`,
+          eq(facts.kind, 'definition'),
+          sql`(${facts.versionId} = ${versionId} or (${facts.versionId} = ${materials.currentVersionId} and not ${materials.archived}))`,
+        ),
+      )
+      .orderBy(asc(facts.position))
+      .limit(1000),
+  });
+  if (!r.version.length) throw notFound();
+  const defined = r.definitions.filter(d => isTerm(d.term, d.definition));
+  const near = (sectionId: string, d: (typeof defined)[number]) =>
+    d.sectionId === sectionId ? 0 : d.versionId === versionId ? 1 : 2;
+  return {
+    sections: r.sections.map((s): ReaderSection => ({
+      id: s.id,
+      key: s.key,
+      headingBlockId: s.headingBlockId,
+      blockIds: s.blockIds,
+      summary: s.summary,
+      terms: s.keyTerms.map(term => {
+        const key = termKey(term);
+        const best = defined.filter(d => termKey(d.term) === key).sort((a, b) => near(s.id, a) - near(s.id, b))[0];
+        return { term, definition: best?.definition ?? null };
+      }),
+    })),
   };
 }
 /** A citation must name blocks that exist in a usable version of a material in this course. */

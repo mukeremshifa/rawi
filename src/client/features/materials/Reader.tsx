@@ -16,7 +16,7 @@ import {
   XIcon,
 } from 'lucide-react';
 import type { z } from 'zod';
-import { materialFields, type Material, type MaterialVersion } from '@shared/contracts/materials';
+import { materialFields, type Material, type MaterialVersion, type ReaderSection } from '@shared/contracts/materials';
 import type { DocumentBlock } from '@shared/contracts/document';
 import type { CourseDetail } from '@shared/contracts/workspace';
 import type { Covers } from '@shared/contracts/outline';
@@ -41,17 +41,18 @@ import { Input } from '@/components/ui/input';
 import { Select } from '@/components/ui/select';
 import { Sheet, SheetBody, SheetContent, SheetHeader, SheetTitle } from '@/components/ui/sheet';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import { Hint } from '@/components/ui/tooltip';
+import { Hint, Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { DocumentBlocks, pageLabel } from '@/features/materials/DocumentView';
 import { QueueRow, useUploadQueue } from '@/features/materials/queue';
 import { ACCEPT, UPLOAD_HINT, checkFile, hashFile } from '@/features/materials/upload';
+import { SECTION_QUESTIONS, useScopePractice } from '@/features/study/practise';
 import { useAccount } from '@/lib/account';
 import { errorMessage, request } from '@/lib/api';
 import { cn } from '@/lib/utils';
 import { useApi, useApiPages, useSave } from '@/lib/data';
 import { useUnsentGuard } from '@/lib/hooks';
 import { keys, pathKey } from '@/lib/query';
-import { usePageMeta } from '@/lib/shell';
+import { useArchived, usePageMeta } from '@/lib/shell';
 
 type Fields = z.infer<typeof materialFields>;
 const KINDS = (['reading', 'slides', 'other'] as const).map(value => ({ value, label: MATERIAL_KIND_LABEL[value] }));
@@ -153,6 +154,19 @@ export function MaterialReader() {
     if (pages.hasNextPage && !pages.isFetchingNextPage && !pages.error) void pages.fetchNextPage();
   }, [pages]);
   const blocks = useMemo(() => pages.items ?? [], [pages.items]);
+  // What Rawi found in each section: its summary and key terms, shown under its heading.
+  const found = useApi<{ sections: ReaderSection[] }>(
+    readable ? `/v1/materials/${materialId}/versions/${selected}/sections` : null,
+  );
+  const sectionOf = useMemo(() => {
+    const byBlock = new Map<string, ReaderSection>();
+    // A section's blocks leave out its heading, which belongs to it too.
+    for (const s of found.data?.sections ?? [])
+      for (const id of [...(s.headingBlockId ? [s.headingBlockId] : []), ...s.blockIds]) byBlock.set(id, s);
+    return byBlock;
+  }, [found.data]);
+  const lead = blocks[0] ? sectionOf.get(blocks[0].id) : undefined;
+  const leadDigest = lead && !lead.headingBlockId ? lead : undefined;
   const target = /^#block-([0-9a-f-]{36})$/.exec(hash)?.[1] ?? null;
   const [highlight, setHighlight] = useState<string | null>(null);
   useEffect(() => {
@@ -164,6 +178,8 @@ export function MaterialReader() {
   }, [target, blocks]);
   const [panel, setPanel] = useState<null | 'versions' | 'edit'>(null);
   const retry = useSave();
+  const practice = useScopePractice(m?.courseId ?? '');
+  const archivedCourse = useArchived();
   usePageMeta({
     courseId: m?.courseId,
     crumbs: m
@@ -391,6 +407,8 @@ export function MaterialReader() {
           {usable && pages.isPending && <LoadingState lines={8} label="Loading text" />}
           {pages.error && <ErrorState error={pages.error} onRetry={() => void pages.refetch()} />}
           {usable && !pages.isPending && !blocks.length && <Notice>No readable text was found in this version.</Notice>}
+          {/* The lead, the text before the first heading, has no heading to sit under. */}
+          {v && leadDigest && <SectionDigest section={leadDigest} />}
           {v && blocks.length > 0 && (
             <DocumentBlocks
               // Room inside the column for the block actions, which sit beside the text from sm up.
@@ -399,6 +417,10 @@ export function MaterialReader() {
               pagination={v.pagination}
               assetUrl={assetPath(materialId, v.id)}
               highlight={highlight}
+              after={block => {
+                const s = sectionOf.get(block.id);
+                return s?.headingBlockId === block.id ? <SectionDigest section={s} /> : null;
+              }}
               aside={block => (
                 <div className="absolute top-0 -right-1 opacity-100 transition-opacity sm:-right-11 sm:opacity-0 sm:group-focus-within:opacity-100 sm:group-hover:opacity-100">
                   <BlockActions
@@ -407,6 +429,25 @@ export function MaterialReader() {
                         ? `/course/${row.courseId}/tutor?materialId=${materialId}&versionId=${v.id}&blockIds=${sectionBlocks(blocks, block).join(',')}`
                         : null
                     }
+                    practise={
+                      teaching && sectionOf.get(block.id) && !row.archived && !archivedCourse
+                        ? () => {
+                            const s = sectionOf.get(block.id)!;
+                            const id = toast.loading('Starting practice on this section');
+                            void practice
+                              .start(
+                                { kind: 'section', materialId, key: s.key },
+                                SECTION_QUESTIONS,
+                                blockPath(materialId, v.id, s.headingBlockId ?? block.id),
+                              )
+                              .then(failed => {
+                                toast.dismiss(id);
+                                if (failed) toast.error(failed);
+                              });
+                          }
+                        : null
+                    }
+                    busy={practice.starting}
                     link={blockPath(materialId, v.id, block.id)}
                     section={block.type === 'heading'}
                   />
@@ -438,7 +479,19 @@ export function MaterialReader() {
   );
 }
 
-function BlockActions({ tutor, link, section }: { tutor: string | null; link: string; section: boolean }) {
+function BlockActions({
+  tutor,
+  practise,
+  busy,
+  link,
+  section,
+}: {
+  tutor: string | null;
+  practise: (() => void) | null;
+  busy: boolean;
+  link: string;
+  section: boolean;
+}) {
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
@@ -455,6 +508,12 @@ function BlockActions({ tutor, link, section }: { tutor: string | null; link: st
             </Link>
           </DropdownMenuItem>
         )}
+        {practise && (
+          <DropdownMenuItem disabled={busy} onSelect={practise}>
+            <ClipboardListIcon />
+            Practise this section
+          </DropdownMenuItem>
+        )}
         <DropdownMenuItem
           onSelect={() => {
             void navigator.clipboard?.writeText(new URL(link, location.origin).href).then(
@@ -468,6 +527,48 @@ function BlockActions({ tutor, link, section }: { tutor: string | null; link: st
         </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
+  );
+}
+
+/**
+ * What Rawi found in a section: a summary and the key terms, with a term's definition on hover or
+ * focus where the course's materials define it. Open at first, and folds away.
+ */
+function SectionDigest({ section }: { section: ReaderSection }) {
+  if (!section.summary && !section.terms.length) return null;
+  const label = section.summary ? (section.terms.length ? 'Summary and key terms' : 'Summary') : 'Key terms';
+  return (
+    <details open className="bg-surface mt-3 rounded-md border px-4 py-2.5 font-sans">
+      <summary className="text-muted-foreground cursor-pointer text-sm font-medium select-none">{label}</summary>
+      {section.summary && <p className="mt-1.5 text-base leading-normal">{section.summary}</p>}
+      {section.terms.length > 0 && (
+        <ul className="mt-2 flex list-none flex-wrap items-center gap-1.5 pl-0" aria-label="Key terms">
+          {section.terms.map(t => (
+            <li key={t.term}>
+              <TermBadge term={t.term} definition={t.definition} />
+            </li>
+          ))}
+        </ul>
+      )}
+    </details>
+  );
+}
+
+function TermBadge({ term, definition }: { term: string; definition: string | null }) {
+  if (!definition) return <Badge variant="outline">{term}</Badge>;
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <Badge
+          variant="outline"
+          tabIndex={0}
+          className="text-foreground cursor-help underline decoration-dotted underline-offset-2"
+        >
+          {term}
+        </Badge>
+      </TooltipTrigger>
+      <TooltipContent className="max-w-xs text-sm leading-snug font-normal">{definition}</TooltipContent>
+    </Tooltip>
   );
 }
 
