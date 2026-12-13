@@ -16,6 +16,7 @@ import {
   PlusIcon,
   SearchIcon,
   SettingsIcon,
+  TextQuoteIcon,
   TrendingUpIcon,
   WaypointsIcon,
 } from 'lucide-react';
@@ -39,6 +40,7 @@ const CATEGORY_ICON: Record<string, typeof HomeIcon> = {
   'Tutor session': MessageSquareIcon,
   Attempt: FileTextIcon,
   Topic: ListTreeIcon,
+  Section: TextQuoteIcon,
 };
 
 /** Debounce a fast-changing value, for search as you type. */
@@ -192,7 +194,11 @@ export function CommandMenu({
                   <Icon />
                   <span className="min-w-0 flex-1 truncate">{r.title}</span>
                   <span className="text-muted-foreground max-w-[45%] truncate text-sm">
-                    {r.course ? `${r.category} · ${r.course}` : r.category}
+                    {r.material
+                      ? `${r.category} · ${r.material}`
+                      : r.course
+                        ? `${r.category} · ${r.course}`
+                        : r.category}
                   </span>
                 </CommandItem>
               );
