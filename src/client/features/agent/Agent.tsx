@@ -337,6 +337,11 @@ function Goals({
                   {g.source === 'syllabus' ? ' · From the syllabus' : ''}
                 </span>
                 <div className="-ml-2 flex gap-1">
+                  {planner?.assessments.some(a => a.id === g.assessmentId && a.type === 'essay') && (
+                    <Button size="sm" variant="ghost" asChild>
+                      <Link to={`/course/${g.courseId}/essays/${g.assessmentId}`}>Prepare the essay</Link>
+                    </Button>
+                  )}
                   <Button size="sm" variant="ghost" disabled={save.busy} onClick={() => setStatus(g, 'done')}>
                     Mark done
                   </Button>

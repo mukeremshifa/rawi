@@ -442,6 +442,8 @@ export interface PlannedAssessment {
   /** Percentage of the final grade, when the student recorded one. */
   weightPercent?: number;
   notes?: string;
+  /** Marking criteria the syllabus states for it, one line each. An essay uses them for its self-check. */
+  rubric?: string[];
   createdAt: string;
 }
 
@@ -481,7 +483,7 @@ export interface Availability {
 }
 
 /** What a scheduled session is for. Decides which activity it opens. */
-export type SessionActivity = 'tutor' | 'read' | 'practice' | 'flashcards' | 'exam' | 'review' | 'other';
+export type SessionActivity = 'tutor' | 'read' | 'practice' | 'flashcards' | 'exam' | 'review' | 'essay' | 'other';
 
 export type SessionStatus = 'planned' | 'completed' | 'skipped';
 
@@ -532,7 +534,8 @@ export type SessionLink =
   | { kind: 'practice-set'; setId: string }
   | { kind: 'exam-config'; configId: string }
   | { kind: 'tutor'; topicId: string }
-  | { kind: 'practice-new'; topicIds: string[]; activity: ActivityType };
+  | { kind: 'practice-new'; topicIds: string[]; activity: ActivityType }
+  | { kind: 'essay'; assessmentId: string; step: 'outline' | 'write' | 'check' };
 
 /**
  * A proposed week, before it is applied.

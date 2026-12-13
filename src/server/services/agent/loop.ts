@@ -157,6 +157,9 @@ export async function observe(db: SocketDb | ReadDb, workspaceId: string, now = 
       ungoaled: dated
         .filter(a => a.courseId === c.id && a.date && !goaled.has(a.id))
         .map(a => ({ id: a.id, title: a.content.title, date: a.date! })),
+      essays: dated
+        .filter(a => a.courseId === c.id && a.date && a.content.type === 'essay')
+        .map(a => ({ id: a.id, title: a.content.title, date: a.date! })),
       topics: mastery
         .filter(m => m.courseId === c.id)
         .map(m => ({

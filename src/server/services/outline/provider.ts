@@ -24,6 +24,7 @@ export interface SyllabusReading {
     date: string | null;
     weight: number | null;
     topics: number[];
+    rubric?: string[];
     blocks: string[];
   }[];
 }

@@ -32,6 +32,7 @@ import type { ExamConfig } from '../../shared/domain/types';
 import type { ExamRuntime } from '../../shared/contracts/exams';
 import type { Availability, PlannedAssessment, PlannedSession, PlanProposal, CheckIn } from '../../shared/domain/types';
 import type { TutorSession, TutorMessage, TutorMessageProvenance } from '../../shared/contracts/tutor';
+import type { EssayCheck, EssayOutline } from '../../shared/contracts/essays';
 import type {
   BlockType,
   Citation,
@@ -1392,5 +1393,52 @@ export const glosses = pgTable(
     foreignKey({ columns: [t.workspaceId, t.courseId], foreignColumns: [courses.workspaceId, courses.id] }).onDelete(
       'cascade',
     ),
+  ],
+);
+/**
+ * Essay preparation. One outline per essay assessment, built by the student from the course
+ * materials, and any number of timed drafts, each with its rubric self-check once finished.
+ */
+export const essayOutlines = pgTable(
+  'essay_outlines',
+  {
+    id: uuid('id').primaryKey(),
+    ...materialScope(),
+    assessmentId: uuid('assessment_id').notNull(),
+    content: jsonb('content').$type<EssayOutline>().notNull(),
+    revision: integer('revision').notNull().default(1),
+    ...timestamps(),
+  },
+  t => [
+    foreignKey({
+      name: 'essay_outlines_assessment_fk',
+      columns: [t.workspaceId, t.courseId, t.assessmentId],
+      foreignColumns: [assessments.workspaceId, assessments.courseId, assessments.id],
+    }).onDelete('cascade'),
+    uniqueIndex('essay_outlines_assessment_unique').on(t.workspaceId, t.assessmentId),
+  ],
+);
+export const essayDrafts = pgTable(
+  'essay_drafts',
+  {
+    id: uuid('id').primaryKey(),
+    ...materialScope(),
+    assessmentId: uuid('assessment_id').notNull(),
+    minutes: integer('minutes').notNull(),
+    text: text('text').notNull().default(''),
+    words: integer('words').notNull().default(0),
+    startedAt: timestamp('started_at', { withTimezone: true }).defaultNow().notNull(),
+    finishedAt: timestamp('finished_at', { withTimezone: true }),
+    check: jsonb('check').$type<EssayCheck>(),
+    revision: integer('revision').notNull().default(1),
+    ...timestamps(),
+  },
+  t => [
+    foreignKey({
+      name: 'essay_drafts_assessment_fk',
+      columns: [t.workspaceId, t.courseId, t.assessmentId],
+      foreignColumns: [assessments.workspaceId, assessments.courseId, assessments.id],
+    }).onDelete('cascade'),
+    index('essay_drafts_assessment_idx').on(t.workspaceId, t.assessmentId, t.startedAt),
   ],
 );

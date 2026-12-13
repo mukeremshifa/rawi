@@ -11,7 +11,7 @@ import {
   type SyllabusReading,
 } from './provider';
 
-export const OUTLINE_PROMPT_VERSION = 'outline-v4';
+export const OUTLINE_PROMPT_VERSION = 'outline-v5';
 const HOUSE = (input: { language: string }) =>
   `${house(input.language)} Copy titles exactly as the document writes them.`;
 const DATA = DATA_RULE;
@@ -39,6 +39,10 @@ const readingSchema = z.object({
       topics: z
         .array(z.number().int())
         .describe('Zero-based positions in your topics list that this assessment covers'),
+      rubric: z
+        .array(z.string())
+        .default([])
+        .describe('The marking criteria for this assessment, one per line, only when the syllabus states them'),
       blocks: z.array(z.string()),
     }),
   ),
@@ -73,6 +77,7 @@ export function syllabusPrompt(input: SyllabusInput) {
     'When a current outline is supplied, reuse a current topic\'s key in "existing" whenever your topic is about the same subject, even if you word the title differently.',
     'Assessments: title, type, the date only when stated, the weight only when stated, and the topics each covers when the syllabus says.',
     'List each assessment on its own. "Two essays (30% each)" is Essay 1 at 30% and Essay 2 at 30%.',
+    "Give an assessment its marking criteria only when the syllabus states them for it, one criterion per line in the syllabus's words. Otherwise leave them empty.",
     DATA,
     HOUSE(input),
   ].join('\n');

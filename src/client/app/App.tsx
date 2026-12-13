@@ -41,6 +41,7 @@ const TopicPage = lazy(() => import('@/features/study/Topic').then(m => ({ defau
 const KnowledgeMap = lazy(() => import('@/features/study/Map').then(m => ({ default: m.KnowledgeMap })));
 const Glossary = lazy(() => import('@/features/language/Glossary').then(m => ({ default: m.Glossary })));
 const Exams = lazy(() => import('@/features/exams/Exams').then(m => ({ default: m.Exams })));
+const Essay = lazy(() => import('@/features/essays/Essay').then(m => ({ default: m.Essay })));
 const Run = lazy(() => import('@/features/practice/Runner').then(m => ({ default: m.Run })));
 const AttemptReview = lazy(() => import('@/features/practice/Attempt').then(m => ({ default: m.AttemptReview })));
 const Practice = lazy(() => import('@/features/practice/PracticeHome').then(m => ({ default: m.Practice })));
@@ -377,6 +378,7 @@ export function App() {
                     <Route path="/course/:id/tutor" element={<TutorLibrary key={location.pathname} />} />
                     <Route path="/tutor/:id" element={<Tutor key={location.pathname} />} />
                     <Route path="/course/:id/exams" element={<Exams key={location.pathname} />} />
+                    <Route path="/course/:id/essays/:assessmentId" element={<Essay key={location.pathname} />} />
                     <Route path="/course/:id/practice" element={<Practice key={location.pathname} />} />
                     <Route path="/sets/:id" element={<PracticeSet key={location.pathname} />} />
                     <Route path="/runs/:id" element={<Run key={location.pathname} />} />

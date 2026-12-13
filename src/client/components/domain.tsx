@@ -270,6 +270,7 @@ export const ACTIVITY_LABEL: Record<SessionActivity, string> = {
   flashcards: 'Flashcards',
   exam: 'Rehearsal',
   review: 'Review',
+  essay: 'Essay',
   other: 'Study',
 };
 
