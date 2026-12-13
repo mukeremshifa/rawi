@@ -35,8 +35,8 @@ export const goalPatch = z.strictObject({
   status: z.enum(['active', 'done', 'dropped']),
 });
 
-/** What started a run. */
-export type AgentTrigger = 'schedule' | 'session' | 'student';
+/** What started a run. `setup` is the run at the end of a new account's setup, once its first reading is read. */
+export type AgentTrigger = 'schedule' | 'session' | 'student' | 'setup';
 export type AgentRunState = 'running' | 'done' | 'failed';
 
 /** Every tool the agent may call. None of them marks an answer, writes evidence or spends past the caps. */

@@ -27,6 +27,7 @@ const TRIGGER: Record<AgentRun['trigger'], string> = {
   schedule: 'On its own',
   session: 'After a study session',
   student: 'You asked',
+  setup: 'After setup',
 };
 const STATUS = {
   done: { label: 'Done', variant: 'success' },

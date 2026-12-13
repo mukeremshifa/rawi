@@ -1,5 +1,6 @@
 import type { AgentTool } from '../contracts/agent';
-import { addDays, daysBetweenDates } from './planner';
+import type { Availability } from './types';
+import { addDays, daysBetweenDates, weekDates, weekStart, windowsForDate } from './planner';
 
 /**
  * The agent's policy: what to do next, decided in code from what it observed. Each decision names
@@ -44,6 +45,7 @@ export interface PolicyCourse {
 }
 export interface PolicyInput {
   today: string;
+  /** The Monday of the week Rawi plans, from `planningWeek`. */
   weekStart: string;
   hasAvailability: boolean;
   courses: PolicyCourse[];
@@ -59,6 +61,17 @@ export interface Decision {
   /** Shown among the student's reminders. */
   notify?: boolean;
   remindOn?: string;
+}
+
+/**
+ * The week Rawi plans: this one, or the next once fewer than two of this week's days with study
+ * times are left, so a plan made on a Saturday is not a plan for one evening.
+ */
+export function planningWeek(today: string, availability: Availability | undefined) {
+  const monday = weekStart(today);
+  if (!availability?.windows.length) return monday;
+  const left = weekDates(monday).filter(d => d >= today && windowsForDate(availability, d).length > 0).length;
+  return left >= 2 ? monday : addDays(monday, 7);
 }
 
 /** How far ahead a dated assessment becomes a goal. */
@@ -85,7 +98,10 @@ export function decide(input: PolicyInput): Decision[] {
     out.push(d);
   };
   const { today } = input;
+  const thisWeek = input.weekStart > today ? 'next week' : 'this week';
   let wantsPlan: string[] = [];
+  /** Whether any course gives a reason to plan: a goal, a dated assessment, or topics with nothing planned. */
+  let planFor = false;
   /** Question preparation, run nearest first across courses once every course is seen. */
   const prepare: { days: number; decision: Decision }[] = [];
 
@@ -170,7 +186,14 @@ export function decide(input: PolicyInput): Decision[] {
           },
         });
       if (!c.plannedThisWeek && days !== null && days >= 0)
-        wantsPlan.push(`nothing is planned this week for ${c.name}, ${days} days before ${g.title}`);
+        wantsPlan.push(`nothing is planned ${thisWeek} for ${c.name}, ${days} days before ${g.title}`);
+    }
+    if (c.goals.length || c.ungoaled.length) planFor = true;
+    // A course with topics still to learn and nothing planned is planned too, goal or not, in the
+    // hours the student gave. Rawi never picks hours itself.
+    else if (input.hasAvailability && !c.plannedThisWeek && c.topics.some(t => t.level !== 'secure' || t.due > 0)) {
+      wantsPlan.push(`nothing is planned ${thisWeek} for ${c.name}`);
+      planFor = true;
     }
 
     if (c.missed.length)
@@ -218,17 +241,15 @@ export function decide(input: PolicyInput): Decision[] {
       });
   }
 
-  // The nearest assessment's questions are written first.
-  for (const p of prepare.sort((a, b) => a.days - b.days)) add(p.decision);
-
+  // The week is planned before questions are written, since writing them takes the longest.
   wantsPlan = [...new Set(wantsPlan)];
-  if (wantsPlan.length && input.courses.some(c => c.goals.length || c.ungoaled.length)) {
+  if (wantsPlan.length && planFor) {
     if (input.hasAvailability)
       add({
         tool: 'plan_week',
         courseId: null,
         key: `plan:${input.weekStart}:${today}`,
-        reason: `${capital(joinWords(wantsPlan))}, so Rawi planned the week.`,
+        reason: `${capital(joinWords(wantsPlan))}, so Rawi planned ${thisWeek === 'next week' ? 'next week' : 'the week'}.`,
         input: { weekStart: input.weekStart },
       });
     else
@@ -242,6 +263,9 @@ export function decide(input: PolicyInput): Decision[] {
         remindOn: today,
       });
   }
+
+  // The nearest assessment's questions are written first.
+  for (const p of prepare.sort((a, b) => a.days - b.days)) add(p.decision);
   return out;
 }
 

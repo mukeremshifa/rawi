@@ -10,6 +10,7 @@ import { applyProposal, propose } from '../planning';
 import { makeGoal, setGoalStatus } from './goals';
 import { buildGlossary } from '../language/glossary';
 import { FIRST_LANGUAGES } from '../../../shared/contracts/language';
+import { NO_CONTENT_REASON } from '../../../shared/domain/capabilities';
 
 /**
  * The agent's tools: thin wrappers over services that already hold the rules. A tool acts only in
@@ -48,14 +49,17 @@ const tools: Record<Decision['tool'], Tool> = {
     const proposal = await propose(db, workspaceId, { operationId: crypto.randomUUID(), weekStart });
     if (!proposal.proposal.sessions.length)
       return skipped(
-        proposal.proposal.minutesAvailable
-          ? 'Every free study time this week is already planned, so nothing changed.'
-          : 'No free study time is left this week, so nothing new was planned.',
+        !proposal.proposal.minutesAvailable
+          ? 'No free study time is left in the week, so nothing new was planned.'
+          : proposal.proposal.unscheduled.length &&
+              proposal.proposal.unscheduled.every(u => u.reason === NO_CONTENT_REASON)
+            ? 'The topics have nothing to read yet, so there was nothing to plan. Add a reading to the course.'
+            : 'Every free study time in the week is already planned, so nothing changed.',
       );
     await applyProposal(db, workspaceId, proposal.id, crypto.randomUUID());
     const p = proposal.proposal;
     return done(
-      `Planned ${plural(p.sessions.length, 'session')}, ${p.minutesPlanned} of ${p.minutesAvailable} free minutes this week.`,
+      `Planned ${plural(p.sessions.length, 'session')} for the week of ${dayName(weekStart)}, ${p.minutesPlanned} of ${p.minutesAvailable} free minutes.`,
     );
   },
   async prepare_questions(env, db, workspaceId, ids, d) {

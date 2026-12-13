@@ -14,7 +14,7 @@ import type {
   TopicMastery,
 } from './types';
 import type { MasteryLevel } from './mastery';
-import { gradeWeight, levelOf, localISO, MASTERY_REASON } from './planner';
+import { formatMinutes, gradeWeight, levelOf, localISO, MASTERY_REASON } from './planner';
 import { isDated } from './types';
 import { NO_CONTENT_REASON, bestActivity, substitutionNote, topicCapabilities } from './capabilities';
 
@@ -300,6 +300,8 @@ export interface PlanInput {
   checkIns: CheckIn[];
   /** Today's planner sessions, which are the first thing suggested. */
   todaysSessions: PlannedSessionLike[];
+  /** The next planned session after today, which a new student is pointed to when today has none. */
+  nextSession?: PlannedSessionLike & { date: string; startMinutes: number };
   /**
    * The question pool and materials, so a suggestion can check that the
    * activity it names is actually possible for that topic before offering it.
@@ -355,37 +357,70 @@ export function buildPlan(input: PlanInput): PlannedSuggestion[] {
       allMaterials.filter(m => m.courseId === topic.courseId),
     );
 
+  /** A planned session as a suggestion, opening on its topic. */
+  const fromSession = (session: PlannedSessionLike, reason: string, weight: number): PlannedSuggestion => ({
+    id: `sug-session-${session.id}`,
+    courseId: session.courseId,
+    title: session.title,
+    reason,
+    minutes: session.durationMinutes,
+    kind:
+      session.activity === 'tutor'
+        ? 'tutor'
+        : session.activity === 'exam'
+          ? 'exam'
+          : session.activity === 'read'
+            ? 'materials'
+            : session.activity === 'flashcards'
+              ? 'review'
+              : 'practice',
+    weight,
+    sessionId: session.id,
+    ...(session.topicIds[0] ? { topicId: session.topicIds[0] } : {}),
+  });
+
   /* 2 — What the student planned for today. Their decision beats ours. */
   for (const session of todaysSessions) {
     if (session.status !== 'planned') continue;
-    suggestions.push({
-      id: `sug-session-${session.id}`,
-      courseId: session.courseId,
-      title: session.title,
-      reason:
+    suggestions.push(
+      fromSession(
+        session,
         session.reason ??
-        `You planned this for today${
-          courseName.has(session.courseId) ? ` in ${courseName.get(session.courseId)}` : ''
-        }.`,
-      minutes: session.durationMinutes,
-      kind:
-        session.activity === 'tutor'
-          ? 'tutor'
-          : session.activity === 'exam'
-            ? 'exam'
-            : session.activity === 'read'
-              ? 'materials'
-              : session.activity === 'flashcards'
-                ? 'review'
-                : 'practice',
-      weight: 90,
-      sessionId: session.id,
-      ...(session.topicIds[0] ? { topicId: session.topicIds[0] } : {}),
-    });
+          `You planned this for today${
+            courseName.has(session.courseId) ? ` in ${courseName.get(session.courseId)}` : ''
+          }.`,
+        90,
+      ),
+    );
   }
 
-  /* 3 — First-run guidance, when there is genuinely nothing to go on. */
-  if (attempts.length === 0 && active.length > 0) {
+  /* 3 — First-run guidance, when there is genuinely nothing to go on. A first plan that starts on a
+     later day is where a new student begins: the session, when it is, and that it can start now. */
+  const next = input.nextSession;
+  if (
+    attempts.length === 0 &&
+    next &&
+    courseName.has(next.courseId) &&
+    !todaysSessions.some(s => s.status === 'planned')
+  ) {
+    const today = localISO(now, input.timezone);
+    const day =
+      daysBetween(today, next.date) === 1
+        ? 'tomorrow'
+        : new Date(`${next.date}T12:00:00Z`).toLocaleDateString('en-GB', {
+            weekday: 'long',
+            day: 'numeric',
+            month: 'long',
+            timeZone: 'UTC',
+          });
+    suggestions.push(
+      fromSession(
+        next,
+        `Your first session, planned for ${day} at ${formatMinutes(next.startMinutes)}. You can start it now if you like.`,
+        80,
+      ),
+    );
+  } else if (attempts.length === 0 && active.length > 0) {
     const course = active[0]!;
     /* The first thing a student is sent to has to work. A topic with questions
        but no material would open a tutor session with nothing to teach from, which
