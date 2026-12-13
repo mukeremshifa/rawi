@@ -17,7 +17,7 @@ import { AccountContext } from '@/lib/account';
 import { queryClient } from '@/lib/query';
 // Each area of the product loads when it is first opened, Home included, so the shell arrives first.
 // Consent and first-run setup are seen once, so they load only for an account that needs them.
-const Onboarding = lazy(() => import('@/features/account/AccountSettings').then(m => ({ default: m.Onboarding })));
+const Setup = lazy(() => import('@/features/account/Setup').then(m => ({ default: m.Setup })));
 const Consent = lazy(() => import('@/features/account/Pilot').then(m => ({ default: m.Consent })));
 // The public pages load only for visitors who open them.
 const Landing = lazy(() => import('@/features/public/Landing').then(m => ({ default: m.Landing })));
@@ -290,6 +290,8 @@ export function App() {
     ) : (
       <SignInScreen busy={busy} error={signInError} onSignIn={() => void signIn()} onSignedIn={() => void refresh()} />
     );
+  // Once signed in, the address leaves /sign-in at once, before consent and setup too.
+  if (location.pathname === '/sign-in') return <Navigate replace to={returnTo} />;
   return (
     <AccountContext.Provider value={me}>
       <DraftBoundary key={me.user.id}>
@@ -304,7 +306,7 @@ export function App() {
                 onSignOut={() => void signOut()}
               />
             ) : !me.preferences.values.onboardingCompleted ? (
-              <Onboarding
+              <Setup
                 onSaved={account => {
                   currentAccount.current = account;
                   setMe(account);
@@ -342,7 +344,6 @@ export function App() {
                         }
                       />
                     )}
-                    <Route path="/sign-in" element={<Navigate replace to={returnTo} />} />
                     <Route path="/storage" element={<Navigate replace to="/settings" />} />
                     <Route path="/history" element={<Progress />} />
                     <Route path="/welcome" element={<Navigate replace to="/courses" />} />

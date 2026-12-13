@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type DragEvent, type ReactNode } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { toast } from 'sonner';
 import {
   ArchiveIcon,
@@ -56,6 +56,7 @@ import { CountMeter, HabitWeek, TopicMark } from '@/features/study/parts';
 import { useTopicPractice } from '@/features/study/practise';
 import { QueueRow, unsettled, useUploadQueue } from '@/features/materials/queue';
 import { ACCEPT, MAX_BATCH, checkFile, dragHasFiles, hashFile, titleFromName } from '@/features/materials/upload';
+import { FirstWeek, JOB_LINE, READING_STAGE } from '@/features/courses/FirstWeek';
 import { useApi, useSave } from '@/lib/data';
 import { keys } from '@/lib/query';
 import { cn } from '@/lib/utils';
@@ -65,7 +66,6 @@ type Change = OutlineCorrection extends infer C
     ? Omit<C, 'operationId' | 'expectedRevision'>
     : never
   : never;
-const JOB_LINE = { read_syllabus: 'Reading the syllabus', assign_topics: 'Sorting sections into topics' } as const;
 const placeLink = (p: { materialId: string; versionId: string; blockId: string | null }) =>
   `/materials/${p.materialId}/versions/${p.versionId}${p.blockId ? `#block-${p.blockId}` : ''}`;
 
@@ -81,7 +81,10 @@ export function CourseOverview() {
   const data = useApi<ProgressData>('/v1/progress');
   const course = useApi<{ course: Course }>(`/v1/courses/${id}/topics`);
   const incoming = queue.items.filter(i => i.courseId === id && unsettled(i));
-  const [polling, setPolling] = useState(false);
+  // The end of a new account's setup: the reading, the topics and the first week's plan, then Home.
+  const [params] = useSearchParams();
+  const setup = params.get('setup') === '1';
+  const [polling, setPolling] = useState(setup);
   const outline = useApi<OutlineView>(`/v1/courses/${id}/outline`, {
     refetchInterval: polling ? 3000 : undefined,
     refetchIntervalInBackground: true,
@@ -89,9 +92,10 @@ export function CourseOverview() {
   const view = outline.data;
   const syllabusConverting =
     view?.syllabus?.version?.status === 'pending' || view?.syllabus?.version?.status === 'processing';
+  const reading = view?.reading.length ?? 0;
   useEffect(() => {
-    setPolling(!!view?.pending || syllabusConverting || incoming.length > 0);
-  }, [view?.pending, syllabusConverting, incoming.length]);
+    setPolling(setup || !!view?.pending || syllabusConverting || incoming.length > 0 || reading > 0);
+  }, [setup, view?.pending, syllabusConverting, incoming.length, reading]);
   // A file that just became readable may have queued an outline job, so read the outline again.
   const readyFiles = queue.items
     .filter(i => i.courseId === id && i.stage === 'ready')
@@ -257,8 +261,9 @@ export function CourseOverview() {
         }
       />
       {save.error && <ErrorState title="The course was not updated" detail={save.error} onRetry={save.retry} />}
-      {/* Adding files leads only while the course has no topics. */}
-      {view && !view.topics.length && uploads}
+      {setup && <FirstWeek courseId={id} courseName={info.name} view={view} />}
+      {/* Adding files leads only while the course has no topics. Setup shows its own progress instead. */}
+      {view && !view.topics.length && !setup && uploads}
       {plan && plan.total > 0 && (
         <div className="grid gap-x-section gap-y-base border-y py-base sm:grid-cols-2">
           <CountMeter label="Learned topics" value={plan.learned} total={plan.total} />
@@ -275,6 +280,7 @@ export function CourseOverview() {
             <OutlineSection
               view={view}
               plan={plan}
+              quiet={setup}
               evidence={row.evidence}
               onView={next => {
                 outline.setData(next);
@@ -632,11 +638,14 @@ function MaterialsTarget({ courseId }: { courseId: string }) {
 function OutlineSection({
   view,
   plan,
+  quiet,
   evidence,
   onView,
 }: {
   view: OutlineView;
   plan: StudyPlan;
+  /** Leaves the reading lines to the setup card above. */
+  quiet?: boolean;
   evidence: ProgressData['evidence'];
   onView: (view: OutlineView) => void;
 }) {
@@ -681,7 +690,13 @@ function OutlineSection({
         },
       },
     );
-  const status = view.pending ? JOB_LINE[view.pending] : null;
+  // What Rawi is reading and working out now. A syllabus being read says so once.
+  const status = [
+    ...view.reading
+      .filter(r => !(view.pending === 'read_syllabus' && r.materialId === view.course.syllabusMaterialId))
+      .map(r => ({ key: r.materialId, text: `Reading ${r.title}`, detail: READING_STAGE[r.stage] })),
+    ...(view.pending ? [{ key: view.pending, text: JOB_LINE[view.pending], detail: '' }] : []),
+  ];
   const note =
     view.latest?.result?.provider === 'rules' && view.topics.length > 0 && !view.pending
       ? view.latest.result.fallback === 'unconfigured'
@@ -812,11 +827,16 @@ function OutlineSection({
         )
       }
     >
-      {status && (
-        <p className="text-muted-foreground flex items-center gap-2 text-base" role="status">
-          <span className="bg-primary size-2 animate-pulse rounded-full" aria-hidden />
-          {status}
-        </p>
+      {!quiet && status.length > 0 && (
+        <ul className="flex flex-col gap-1" role="status">
+          {status.map(s => (
+            <li key={s.key} className="text-muted-foreground flex flex-wrap items-center gap-x-2 text-base">
+              <span className="bg-primary size-2 animate-pulse rounded-full" aria-hidden />
+              <span className="text-foreground">{s.text}</span>
+              {s.detail && <span className="text-sm">{s.detail}</span>}
+            </li>
+          ))}
+        </ul>
       )}
       {note && <p className="text-muted-foreground text-sm">{note}</p>}
       {save.error && (
@@ -827,7 +847,7 @@ function OutlineSection({
         />
       )}
       {empty &&
-        !status &&
+        !status.length &&
         (view.syllabus || view.readyMaterials >= 2 ? (
           <p className="text-muted-foreground text-base">No topics yet.</p>
         ) : (

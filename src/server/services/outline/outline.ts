@@ -3,6 +3,7 @@ import type { AnyPgColumn } from 'drizzle-orm/pg-core';
 import {
   assessments,
   courses,
+  ingestJobs,
   materials,
   materialVersions,
   outlineChanges,
@@ -65,6 +66,25 @@ export async function outlineView(db: Db, workspaceId: string, courseId: string)
       .from(prerequisites)
       .where(own(prerequisites)),
     jobs: db.select().from(outlineJobs).where(own(outlineJobs)).orderBy(desc(outlineJobs.createdAt)).limit(30),
+    // Versions still being read, so the page can name them while it waits for topics.
+    reading: db
+      .select({
+        materialId: ingestJobs.materialId,
+        title: materials.title,
+        stage: ingestJobs.stage,
+        since: ingestJobs.createdAt,
+      })
+      .from(ingestJobs)
+      .innerJoin(
+        materials,
+        and(
+          eq(materials.workspaceId, ingestJobs.workspaceId),
+          eq(materials.id, ingestJobs.materialId),
+          eq(materials.currentVersionId, ingestJobs.versionId),
+        ),
+      )
+      .where(and(own(ingestJobs), inArray(ingestJobs.state, ['queued', 'running'])))
+      .orderBy(asc(ingestJobs.createdAt)),
     assessments: db.select().from(assessments).where(own(assessments)),
     ready: readyMaterialsRead(db, { workspaceId, courseId }),
     syllabusVersion: db
@@ -108,6 +128,7 @@ export async function outlineView(db: Db, workspaceId: string, courseId: string)
     course,
     pending,
     readyMaterials: readyMaterialsFrom(r.ready, course.syllabusMaterialId).length,
+    reading: r.reading.map(j => ({ ...j, since: j.since.toISOString() })),
     syllabus,
     topics: rows.map(t => ({
       ...t,
