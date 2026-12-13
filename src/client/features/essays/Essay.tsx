@@ -758,7 +758,7 @@ function Writer({
         <div className="flex flex-wrap items-center gap-tight">
           <span
             role="timer"
-            aria-label={`${m} minutes ${s} seconds left`}
+            aria-label={`${plural(m, 'minute')} ${plural(s, 'second')} left`}
             className={cn('tabular text-2xl font-semibold', left <= 300 && 'text-warning-text')}
           >
             {String(m).padStart(2, '0')}:{String(s).padStart(2, '0')}
