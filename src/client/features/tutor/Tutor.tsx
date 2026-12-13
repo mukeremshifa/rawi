@@ -17,7 +17,13 @@ import {
 } from 'lucide-react';
 import type { CourseDetail } from '@shared/contracts/workspace';
 import type { BlockPage } from '@shared/contracts/document';
-import type { NextMove, TutorDetail, TutorMessage, TutorSession } from '@shared/contracts/tutor';
+import {
+  FOLLOW_UP_TEXT,
+  type NextMove,
+  type TutorDetail,
+  type TutorMessage,
+  type TutorSession,
+} from '@shared/contracts/tutor';
 import type { LearningRun } from '@shared/contracts/learning';
 import type { AnswerValue } from '@shared/domain/types';
 import { STAGE_LABEL, STAGE_ORDER } from '@shared/domain/tutor';
@@ -531,7 +537,8 @@ export function Tutor() {
         };
         saved = true;
         pending.current = null;
-        setText('');
+        // An automatic follow-up was not typed, so whatever is in the box stays.
+        if (!task.body.auto) setText('');
         setAsking(false);
         data.setData({
           ...data.data!,
@@ -558,7 +565,7 @@ export function Tutor() {
   const busy = asking || save.busy || !!pending.current || !!pendingReply || !!live;
   const firstLanguage = useFirstLanguage();
   const [inFirst, setInFirst] = useState(false);
-  const quick = (text: string, action: string, focus?: { materialId: string; key: string }) => {
+  const quick = (text: string, action: string, focus?: { materialId: string; key: string }, auto = false) => {
     if (!busy && data.data)
       ask({
         path: `/v1/tutor/${id}/ask`,
@@ -569,6 +576,7 @@ export function Tutor() {
           text,
           action,
           ...(focus ? { focus } : {}),
+          ...(auto ? { auto: true } : {}),
         },
       });
   };
@@ -716,6 +724,8 @@ export function Tutor() {
               <li className="text-muted-foreground text-base">Ask your first question below.</li>
             )}
             {d.messages.map(m => {
+              // A follow-up Rawi sent for the student is not shown. The tutor's reply follows the question.
+              if (m.provenance?.auto) return null;
               const tutor = m.role === 'tutor';
               const citations = m.provenance?.citations ?? [];
               const body = tutor ? renderCitations(m.text, citations.length) : m.text;
@@ -764,7 +774,7 @@ export function Tutor() {
                       onChecked={right => {
                         // A wrong answer gets the tutor's reply straight away. A right one brings the next step.
                         if (right || busy) void data.refetch();
-                        else quick('Talk me through that question.', 'discuss');
+                        else quick(FOLLOW_UP_TEXT, 'discuss', undefined, true);
                       }}
                     />
                   )}
@@ -1141,12 +1151,14 @@ export function Tutor() {
             </DialogHeader>
             <DialogBody>
               <ol className="flex flex-col gap-2 text-base">
-                {review.messages.map(m => (
-                  <li key={m.id}>
-                    <span className="text-muted-foreground mr-2 text-sm">{m.role === 'tutor' ? 'Tutor' : 'You'}</span>
-                    {m.text}
-                  </li>
-                ))}
+                {review.messages
+                  .filter(m => !m.provenance?.auto)
+                  .map(m => (
+                    <li key={m.id}>
+                      <span className="text-muted-foreground mr-2 text-sm">{m.role === 'tutor' ? 'Tutor' : 'You'}</span>
+                      {m.text}
+                    </li>
+                  ))}
               </ol>
             </DialogBody>
             <DialogFooter>

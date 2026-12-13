@@ -353,6 +353,11 @@ export async function saveMessage(
         state: 'pending',
         operationId: input.operationId,
         failure: null,
+        // Rawi sent this turn for the student, so the transcript leaves it out. It still counts as a
+        // turn, so the reply, its history and the guide read it like any other.
+        ...(input.auto
+          ? { provenance: { model: 'none', stage: session.stage, citations: [], droppedCitations: 0, auto: true } }
+          : {}),
       })
       .returning();
     await queueReply(tx, workspaceId, session, input.operationId, {

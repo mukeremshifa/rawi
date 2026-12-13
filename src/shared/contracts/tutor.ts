@@ -12,7 +12,11 @@ export type TutorMessageProvenance = Pick<TutorTurn, 'model' | 'stage' | 'ground
   attachedSources?: number;
   outsideScope?: boolean;
   check?: { runId: string; itemId: string };
+  /** A student turn Rawi sent for the student, such as the follow-up after a wrong answer. Not shown. */
+  auto?: true;
 };
+/** What an automatic follow-up asks, after a bank question in the session is answered wrongly. */
+export const FOLLOW_UP_TEXT = 'Talk me through that question.';
 // Without a title, a session is named after its topic, section heading or material.
 // A guided session opens with a plan for the day and offers each next step.
 export const newTutorInput = z.strictObject({
@@ -32,6 +36,8 @@ export const tutorMessageInput = writeInput.extend({
   focus: z.strictObject({ materialId: uuid, key: z.string().min(1).max(500) }).optional(),
   // Explain in the student's first language. Passages are still quoted in the course's language.
   reply: z.enum(['ar']).optional(),
+  // Sent by Rawi after a wrong answer rather than typed. The turn is saved but not shown.
+  auto: z.literal(true).optional(),
 });
 /** The step Rawi suggests next in a session, chosen by code from the learner model. `end` wraps the session up. */
 export type NextMove =
