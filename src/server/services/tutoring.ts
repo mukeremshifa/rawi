@@ -303,37 +303,32 @@ export async function saveMessage(
   id: string,
   input: z.infer<typeof tutorMessageInput>,
 ) {
+  // Asking in Arabic, or for an explanation in Arabic, while a bank question waits is language support.
+  const language = !!input.reply || detectLanguage(input.text) === 'ar';
   return operation(db, workspaceId, input.operationId, { action: 'tutor-message', id, input }, async tx => {
-    const session = await ownSession(tx, workspaceId, id, true);
+    // The session, locked, any reply still being written and the open question, in one round trip.
+    // Every operation first locks the workspace, so these reads see any question saved before this one.
+    const r = await reads(tx, {
+      session: tx
+        .select()
+        .from(tutorSessions)
+        .where(and(eq(tutorSessions.workspaceId, workspaceId), eq(tutorSessions.id, id)))
+        .for('update'),
+      active: activeReply(tx, workspaceId, id),
+      check: openCheck(tx, id, language),
+    });
+    const [row] = r.session;
+    if (!row) throw notFound();
+    const { workspaceId: _ws, ...session } = row;
     if (session.revision !== input.expectedRevision) throw conflict();
     if (session.endedAt)
       throw new ApiError(409, 'session_ended', 'This session has ended. Start a new session to continue studying.');
     if (session.archived) throw new ApiError(409, 'archived', 'Restore the session before adding messages.');
     // A reply whose Worker went away would otherwise hold the session busy for good, so an active
     // reply is checked for staleness before it blocks the question.
-    let [active] = await tx
-      .select({ id: aiOperations.id })
-      .from(aiOperations)
-      .where(
-        and(
-          eq(aiOperations.workspaceId, workspaceId),
-          eq(aiOperations.targetId, id),
-          inArray(aiOperations.state, ['queued', 'running']),
-        ),
-      )
-      .limit(1);
+    let [active] = r.active;
     if (active && (await recoverReplies(tx, { workspaceId, sessionId: id })))
-      [active] = await tx
-        .select({ id: aiOperations.id })
-        .from(aiOperations)
-        .where(
-          and(
-            eq(aiOperations.workspaceId, workspaceId),
-            eq(aiOperations.targetId, id),
-            inArray(aiOperations.state, ['queued', 'running']),
-          ),
-        )
-        .limit(1);
+      [active] = await activeReply(tx, workspaceId, id);
     if (active)
       throw new ApiError(
         409,
@@ -366,8 +361,7 @@ export async function saveMessage(
       ...(input.focus ? { focus: input.focus } : {}),
       ...(input.reply ? { reply: input.reply } : {}),
     });
-    // Asking in Arabic, or for an explanation in Arabic, while a bank question waits is language support.
-    if (input.reply || detectLanguage(input.text) === 'ar') await markLanguageSupport(tx, id);
+    if (language) await markLanguageSupport(tx, r.check[0]);
     const [updated] = await tx
       .update(tutorSessions)
       .set({ revision: session.revision + 1, updatedAt: new Date() })
@@ -378,21 +372,42 @@ export async function saveMessage(
     return { session: visible, message: saved, pendingReply: input.operationId };
   });
 }
-/** Record language support on the session's open bank question, if one waits for an answer. */
-async function markLanguageSupport(tx: Transaction, sessionId: string) {
-  const [message] = await tx
-    .select({ provenance: tutorMessages.provenance })
+/** A reply to this session still queued or being written. */
+function activeReply(tx: Transaction, workspaceId: string, sessionId: string) {
+  return tx
+    .select({ id: aiOperations.id })
+    .from(aiOperations)
+    .where(
+      and(
+        eq(aiOperations.workspaceId, workspaceId),
+        eq(aiOperations.targetId, sessionId),
+        inArray(aiOperations.state, ['queued', 'running']),
+      ),
+    )
+    .limit(1);
+}
+/** The session's latest bank question and its run, read only when the question may need language support. */
+function openCheck(tx: Transaction, sessionId: string, wanted: boolean) {
+  return tx
+    .select({
+      provenance: tutorMessages.provenance,
+      workspaceId: learningRuns.workspaceId,
+      courseId: learningRuns.courseId,
+      setId: learningRuns.setId,
+    })
     .from(tutorMessages)
-    .where(and(eq(tutorMessages.sessionId, sessionId), sql`${tutorMessages.provenance} ? 'check'`))
+    .leftJoin(learningRuns, sql`${learningRuns.id} = (${tutorMessages.provenance}->'check'->>'runId')::uuid`)
+    .where(
+      and(eq(tutorMessages.sessionId, sessionId), wanted ? sql`${tutorMessages.provenance} ? 'check'` : sql`false`),
+    )
     .orderBy(desc(tutorMessages.ordinal))
     .limit(1);
-  const check = message?.provenance?.check;
-  if (!check) return;
-  const [run] = await tx
-    .select({ workspaceId: learningRuns.workspaceId, courseId: learningRuns.courseId, setId: learningRuns.setId })
-    .from(learningRuns)
-    .where(eq(learningRuns.id, check.runId));
-  if (!run) return;
+}
+/** Record language support on the session's open bank question, if one waits for an answer. */
+async function markLanguageSupport(tx: Transaction, open: Awaited<ReturnType<typeof openCheck>>[number] | undefined) {
+  const check = open?.provenance?.check;
+  if (!check || !open.workspaceId || !open.courseId || !open.setId) return;
+  const run = { workspaceId: open.workspaceId, courseId: open.courseId, setId: open.setId };
   await tx
     .insert(runAnswers)
     .values({ ...run, runId: check.runId, itemId: check.itemId, response: { kind: 'none' }, languageSupport: true })

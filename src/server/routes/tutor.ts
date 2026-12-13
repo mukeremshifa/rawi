@@ -107,8 +107,9 @@ function replyStream(
   return new Response(readable, { headers: { 'Content-Type': 'application/x-ndjson', 'Cache-Control': 'no-store' } });
 }
 /**
- * Ask: save the question, then stream the reply in the same request on the same connection, so
- * the first token waits for one request rather than two. The saved session comes first.
+ * Ask: save the question, then stream the reply in the same request, so the first token waits for
+ * one request rather than two. The saved session comes first. The question is saved on the
+ * request's own connection, already open, while the reply's connection opens alongside it.
  */
 tutorRoutes.post('/tutor/:id/ask', async c => {
   const sent = await jsonInput(c, tutorMessageInput);
@@ -117,9 +118,10 @@ tutorRoutes.post('/tutor/:id/ask', async c => {
     throw new ApiError(400, 'invalid_input', 'An automatic follow-up can only talk through a question.');
   const input = sent.auto ? { ...sent, text: FOLLOW_UP_TEXT } : sent;
   const connection = replyConnection(c.env);
+  connection.warm();
   let detail;
   try {
-    detail = await tutoring.saveMessage(connection.db, c.get('workspaceId'), uuid.parse(c.req.param('id')), input);
+    detail = await tutoring.saveMessage(c.get('socket'), c.get('workspaceId'), uuid.parse(c.req.param('id')), input);
   } catch (error) {
     await connection.close();
     throw error;
