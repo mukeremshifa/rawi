@@ -340,7 +340,8 @@ export function CourseOverview() {
               <p className="text-muted-foreground text-sm">None planned.</p>
             )}
           </RailBlock>
-          {plan && plan.total > 1 && (
+          {/* The map earns its place once one topic builds on another. Until then it repeats this list. */}
+          {plan && plan.total > 1 && view?.topics.some(t => t.buildsOn.length > 0) && (
             <Link
               to={`/course/${id}/map`}
               className="hover:bg-accent flex items-center gap-snug rounded-lg border px-4 py-3 transition-colors"
@@ -731,6 +732,8 @@ function OutlineSection({
               )}
               <span className="text-muted-foreground flex flex-wrap items-center gap-x-snug gap-y-0.5 text-sm">
                 {current && <span className="text-primary-text font-medium">Up next</span>}
+                {/* Ungrouped, a week or unit label is a tag on its topic rather than a header. */}
+                {!grouped && topic.module.trim() && <Badge>{topic.module.trim()}</Badge>}
                 {/* Worked on with nothing marked yet: My learning's wording, not "Not started". */}
                 <span>{item.state === 'new' && last ? 'Not checked yet' : STATE_LABEL[item.state]}</span>
                 {item.due && <span className="text-warning-text">Due for review</span>}
