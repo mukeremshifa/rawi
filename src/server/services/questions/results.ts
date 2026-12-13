@@ -1,4 +1,4 @@
-import { and, desc, eq, inArray, sql } from 'drizzle-orm';
+import { and, desc, eq, inArray, sql, type SQLWrapper } from 'drizzle-orm';
 import type { ReadDb, SocketDb, Transaction } from '../../db/client';
 import { reads, type Rows } from '../../db/reads';
 import { bankItems, itemResults, materials, sections, topicSections } from '../../db/schema';
@@ -15,19 +15,9 @@ import { SELF_MARKED } from '../../../shared/domain/marking';
 type Db = ReadDb | SocketDb | Transaction;
 type Run = { id: string; workspaceId: string; courseId: string; exam: unknown };
 
-/**
- * Record one answer's result, replacing an earlier one for the same run and item. Skipped answers
- * are not results. `tutored` marks a question the tutor posed during a session.
- */
-export async function recordResults(
-  tx: Transaction,
-  run: Run,
-  answered: { itemId: string; result: QuestionAttempt; languageSupport?: boolean }[],
-  tutored = false,
-) {
-  const marked = answered.filter(a => a.result.outcome !== 'skipped' && a.result.marksAvailable > 0);
-  if (!marked.length) return;
-  const items = await tx
+/** The sections and facts that results for these bank items are recorded against. */
+export function resultSources(db: Db, workspaceId: string, ids: string[] | SQLWrapper) {
+  return db
     .select({
       id: bankItems.id,
       materialId: bankItems.materialId,
@@ -35,15 +25,30 @@ export async function recordResults(
       factIds: bankItems.factIds,
     })
     .from(bankItems)
-    .where(
-      and(
-        eq(bankItems.workspaceId, run.workspaceId),
-        inArray(
-          bankItems.id,
-          marked.map(a => a.itemId),
-        ),
-      ),
-    );
+    .where(and(eq(bankItems.workspaceId, workspaceId), inArray(bankItems.id, ids)));
+}
+
+/**
+ * Record one answer's result, replacing an earlier one for the same run and item. Skipped answers
+ * are not results. `tutored` marks a question the tutor posed during a session. A caller that read
+ * `resultSources` with its other reads passes them, so recording reads nothing more.
+ */
+export async function recordResults(
+  tx: Transaction,
+  run: Run,
+  answered: { itemId: string; result: QuestionAttempt; languageSupport?: boolean }[],
+  tutored = false,
+  sources?: Awaited<ReturnType<typeof resultSources>>,
+) {
+  const marked = answered.filter(a => a.result.outcome !== 'skipped' && a.result.marksAvailable > 0);
+  if (!marked.length) return;
+  const items =
+    sources ??
+    (await resultSources(
+      tx,
+      run.workspaceId,
+      marked.map(a => a.itemId),
+    ));
   const rows = marked.flatMap(a => {
     const item = items.find(i => i.id === a.itemId);
     if (!item) return [];

@@ -33,7 +33,7 @@ import { zonedParts } from '../../shared/contracts/planner';
 import { hash, lockCourse } from './materials';
 import { bumpPlanner } from './planning';
 import { getCourse } from './workspace';
-import { recordResults } from './questions/results';
+import { recordResults, resultSources } from './questions/results';
 import { hintFor } from './questions/hint';
 import { ApiError, conflict, notFound } from '../errors';
 import type { ReadDb, SocketDb, Transaction } from '../db/client';
@@ -262,6 +262,50 @@ function runReads(db: Db | SocketDb, workspaceId: string, id: string, setId: str
   };
 }
 
+/** A run's own reads, with the sources its marked answers are recorded against. */
+function markReads(tx: Transaction, run: typeof learningRuns.$inferSelect) {
+  return {
+    ...runReads(tx, run.workspaceId, run.id, run.setId),
+    sources: resultSources(
+      tx,
+      run.workspaceId,
+      tx
+        .select({ id: setItems.questionId })
+        .from(setItems)
+        .where(and(eq(setItems.workspaceId, run.workspaceId), eq(setItems.setId, run.setId))),
+    ),
+  };
+}
+/** What finishing a run also reads: the student's timezone and the planned sessions it may complete. */
+function finishReads(tx: Transaction, run: typeof learningRuns.$inferSelect) {
+  // Today in any timezone is one of these dates, so the student's today is among them.
+  const now = Date.now();
+  const dates = [-1, 0, 1].map(n => new Date(now + n * 86_400_000).toISOString().slice(0, 10));
+  return {
+    ...markReads(tx, run),
+    prefs: tx
+      .select({ timezone: preferences.timezone })
+      .from(preferences)
+      .where(eq(preferences.workspaceId, run.workspaceId)),
+    planned: tx
+      .select()
+      .from(plannedSessions)
+      .where(
+        and(
+          eq(plannedSessions.workspaceId, run.workspaceId),
+          eq(plannedSessions.courseId, run.courseId),
+          run.plannedSessionId ? sql`false` : inArray(plannedSessions.date, dates),
+        ),
+      ),
+  };
+}
+type FinishRows = Rows<ReturnType<typeof finishReads>>;
+/** The answers with these rows written over them, as the database now holds them. */
+const withSaved = (answers: FinishRows['answers'], rows: FinishRows['answers']) => [
+  ...answers.filter(a => !rows.some(r => r.itemId === a.itemId)),
+  ...rows,
+];
+
 /**
  * A section can teach more than one topic, so a question keeps only its section's first topic.
  * In a run started for one topic, every question came from that topic's sections, so the run's
@@ -378,12 +422,18 @@ export async function startRun(
     return runView(tx, workspaceId, id);
   });
 }
-async function saveBatch(tx: Transaction, run: typeof learningRuns.$inferSelect, input: z.infer<typeof runWriteInput>) {
-  const { all, answers } = await reads(tx, {
-    all: setQuestions(tx, run.workspaceId, run.setId),
-    answers: tx.select().from(runAnswers).where(eq(runAnswers.runId, run.id)),
-  });
+/**
+ * Save a batch of answers against the run's questions and answers, read with the rest of the write.
+ * Returns the run's answers as they now stand, so the write can show the run without reading it again.
+ */
+async function saveBatch(
+  tx: Transaction,
+  run: typeof learningRuns.$inferSelect,
+  input: z.infer<typeof runWriteInput>,
+  { items: all, answers, sources }: Pick<FinishRows, 'items' | 'answers' | 'sources'>,
+) {
   const items = all.filter(item => !run.flashcardReview || run.flashcardReview.itemIds.includes(item.id));
+  const saved: FinishRows['answers'] = [];
   if (run.exam && input.position !== run.position)
     throw new ApiError(400, 'exam_navigation', 'Use exam navigation to change position.');
   if (input.position >= items.length) throw new ApiError(400, 'invalid_input', 'Choose a question in this run.');
@@ -427,7 +477,7 @@ async function saveBatch(tx: Transaction, run: typeof learningRuns.$inferSelect,
     if (marked && !prior?.revealed)
       throw new ApiError(409, 'reveal_required', 'Show the model answer before marking your own.');
     const settled = entry.response.kind === 'self-rating' || marked;
-    await tx
+    const [row] = await tx
       .insert(runAnswers)
       .values({
         workspaceId: run.workspaceId,
@@ -441,16 +491,25 @@ async function saveBatch(tx: Transaction, run: typeof learningRuns.$inferSelect,
       .onConflictDoUpdate({
         target: [runAnswers.runId, runAnswers.itemId],
         set: { response: entry.response, ...(settled ? { checked: true } : {}) },
-      });
+      })
+      .returning();
+    saved.push(row!);
     if (settled && !run.exam)
-      await recordResults(tx, run, [
-        {
-          itemId: item.itemId,
-          result: toQuestionAttempt(item.question, entry.response, !!prior?.hinted),
-          languageSupport: !!prior?.languageSupport,
-        },
-      ]);
+      await recordResults(
+        tx,
+        run,
+        [
+          {
+            itemId: item.itemId,
+            result: toQuestionAttempt(item.question, entry.response, !!prior?.hinted),
+            languageSupport: !!prior?.languageSupport,
+          },
+        ],
+        false,
+        sources,
+      );
   }
+  return withSaved(answers, saved);
 }
 export async function writeRun(
   db: SocketDb,
@@ -473,17 +532,19 @@ export async function writeRun(
         throw new ApiError(409, 'run_submitted', 'This run is submitted. Open its result.');
       }
       if (run.revision !== input.expectedRevision) throw conflict();
-      await saveBatch(tx, run, input);
+      // Everything the save, the finish and the view read, in one round trip after the run is locked.
+      const r = await reads(tx, finishReads(tx, run));
+      const answers = await saveBatch(tx, run, input, r);
       if (submit) {
-        await finalizeRun(tx, run, 'manual');
-        return runView(tx, workspaceId, id);
+        const finished = (await finalizeRun(tx, run, 'manual', { ...r, answers }))!;
+        return viewOf(finished.run, { ...r, answers, attempt: [{ id: finished.attemptId }] });
       }
       const [saved] = await tx
         .update(learningRuns)
         .set({ revision: run.revision + 1, position: input.position })
         .where(eq(learningRuns.id, id))
         .returning();
-      return viewFor(tx, saved!);
+      return viewOf(saved!, { ...r, answers });
     },
   );
 }
@@ -504,13 +565,8 @@ export async function transition(
         'Exam feedback is available only after submitting the whole paper.',
       );
     if (run.state !== 'active' || run.revision !== input.expectedRevision) throw conflict();
-    const r = await reads(tx, {
-      set: tx
-        .select()
-        .from(learningSets)
-        .where(and(eq(learningSets.workspaceId, workspaceId), eq(learningSets.id, run.setId))),
-      items: setQuestions(tx, workspaceId, run.setId),
-    });
+    // Everything the action, the answers it carries and the view read, in one round trip.
+    const r = await reads(tx, markReads(tx, run));
     const [set] = r.set;
     if (!set) throw notFound();
     const item = r.items.find(i => i.id === input.itemId);
@@ -523,11 +579,10 @@ export async function transition(
       (input.action === 'language' && item.question.format === 'flashcard')
     )
       throw new ApiError(400, 'invalid_transition', 'This action is unavailable for this question.');
-    if (input.answers?.length) await saveBatch(tx, run, { ...input, answers: input.answers, position: run.position });
-    const [prior] = await tx
-      .select()
-      .from(runAnswers)
-      .where(and(eq(runAnswers.runId, id), eq(runAnswers.itemId, item.id)));
+    const answers = input.answers?.length
+      ? await saveBatch(tx, run, { ...input, answers: input.answers, position: run.position }, r)
+      : r.answers;
+    const prior = answers.find(a => a.itemId === item.id);
     if (
       input.action === 'reveal' &&
       item.question.format === 'self-check' &&
@@ -539,7 +594,7 @@ export async function transition(
       throw new ApiError(409, 'answer_required', 'Write your answer before you see the model answer.');
     // Language support counts only before the answer is checked: afterwards it is reading, not help.
     const settledAlready = input.action === 'language' && !!prior?.checked;
-    if (settledAlready && !input.answers?.length) return viewFor(tx, run);
+    if (settledAlready && !input.answers?.length) return viewOf(run, r);
     const flag =
       input.action === 'check'
         ? { checked: true }
@@ -548,19 +603,21 @@ export async function transition(
           : input.action === 'language'
             ? { languageSupport: true }
             : { hinted: true };
-    if (!settledAlready)
-      await tx
-        .insert(runAnswers)
-        .values({
-          workspaceId,
-          courseId: run.courseId,
-          runId: id,
-          setId: set.id,
-          itemId: item.id,
-          response: { kind: 'none' },
-          ...flag,
-        })
-        .onConflictDoUpdate({ target: [runAnswers.runId, runAnswers.itemId], set: flag });
+    const flagged = settledAlready
+      ? []
+      : await tx
+          .insert(runAnswers)
+          .values({
+            workspaceId,
+            courseId: run.courseId,
+            runId: id,
+            setId: set.id,
+            itemId: item.id,
+            response: { kind: 'none' },
+            ...flag,
+          })
+          .onConflictDoUpdate({ target: [runAnswers.runId, runAnswers.itemId], set: flag })
+          .returning();
     // A checked answer is marked now, so learner state follows the student through the run.
     if (input.action === 'check')
       await recordResults(
@@ -574,13 +631,14 @@ export async function transition(
           },
         ],
         set.purpose === 'tutor',
+        r.sources,
       );
     const [saved] = await tx
       .update(learningRuns)
       .set({ revision: run.revision + 1 })
       .where(eq(learningRuns.id, id))
       .returning();
-    return viewFor(tx, saved!);
+    return viewOf(saved!, { ...r, answers: withSaved(answers, flagged) });
   });
 }
 /** One second pass, with initial ratings retained as self-rated provenance. */
@@ -707,33 +765,35 @@ export async function dropRun(db: SocketDb, workspaceId: string, id: string, inp
   });
 }
 
+/**
+ * Submit a run: mark every answer, save the attempt and complete a planned session it does. A write
+ * that finishes a run passes what it already read, with its own answers saved, so finishing reads
+ * nothing more. Returns the submitted run and its attempt.
+ */
 export async function finalizeRun(
   tx: Transaction,
   run: typeof learningRuns.$inferSelect,
   finish: 'manual' | 'expired',
+  read?: FinishRows,
 ) {
-  if (run.state === 'submitted') return;
+  if (run.state === 'submitted') return null;
   const completedAt = new Date();
-  const items = await setQuestions(tx, run.workspaceId, run.setId);
-  const answers = await tx.select().from(runAnswers).where(eq(runAnswers.runId, run.id));
-  const [scope] = run.scopeId
-    ? await tx
-        .select({ topicId: scopes.topicId })
-        .from(scopes)
-        .where(and(eq(scopes.workspaceId, run.workspaceId), eq(scopes.id, run.scopeId), eq(scopes.kind, 'topic')))
-    : [];
-  const answered = items.map(item => {
-    const a = answers.find(a => a.itemId === item.id);
+  const r = read ?? (await reads(tx, finishReads(tx, run)));
+  const [set] = r.set;
+  if (!set) throw notFound();
+  const topicId = r.topic[0]?.topicId;
+  const answered = r.items.map(item => {
+    const a = r.answers.find(a => a.itemId === item.id);
     return {
       itemId: item.itemId,
-      question: inTopic(item.question, scope?.topicId),
+      question: inTopic(item.question, topicId),
       result: toQuestionAttempt(item.question, a?.response ?? { kind: 'none' }, !!a?.hinted),
       languageSupport: !!a?.languageSupport,
     };
   });
   const questions = answered.map(({ question, result }) => ({ question, result }));
-  const set = await ownSet(tx, run.workspaceId, run.setId);
-  const plannedSessionId = run.plannedSessionId ?? (await matchingSession(tx, run, scope?.topicId));
+  const plannedSessionId =
+    run.plannedSessionId ?? matchingSession(run, topicId, r.planned, r.prefs[0]?.timezone ?? 'UTC');
   const snapshot: LearningAttempt = {
     id: crypto.randomUUID(),
     runId: run.id,
@@ -750,7 +810,7 @@ export async function finalizeRun(
     remediatesAttemptId: set.remediatesAttemptId ?? undefined,
     ...(run.exam ? { finish } : {}),
   };
-  await recordResults(tx, run, answered);
+  await recordResults(tx, run, answered, false, r.sources);
   await tx.insert(learningAttempts).values({
     id: snapshot.id,
     workspaceId: run.workspaceId,
@@ -759,10 +819,11 @@ export async function finalizeRun(
     setId: run.setId,
     snapshot,
   });
-  await tx
+  const [submitted] = await tx
     .update(learningRuns)
     .set({ revision: run.revision + 1, state: 'submitted', completedAt })
-    .where(eq(learningRuns.id, run.id));
+    .where(eq(learningRuns.id, run.id))
+    .returning();
   if (plannedSessionId) {
     const [planned] = await tx
       .select()
@@ -790,33 +851,23 @@ export async function finalizeRun(
         .where(eq(plannedSessions.id, planned.id));
   }
   await bumpPlanner(tx, run.workspaceId);
+  return { run: submitted!, attemptId: snapshot.id };
 }
 /**
  * A run started outside the plan still does today's planned session for the same work: the
  * course, the kind of activity, and the run's topic, or any topic when the session names none.
+ * `planned` holds the course's sessions around today, read with the rest of the finish.
  */
-async function matchingSession(
-  tx: Transaction,
+function matchingSession(
   run: typeof learningRuns.$inferSelect,
   topicId: string | null | undefined,
+  planned: FinishRows['planned'],
+  timezone: string,
 ) {
-  const [prefs] = await tx
-    .select({ timezone: preferences.timezone })
-    .from(preferences)
-    .where(eq(preferences.workspaceId, run.workspaceId));
-  const today = zonedParts(new Date(), prefs?.timezone ?? 'UTC').date;
-  const rows = await tx
-    .select()
-    .from(plannedSessions)
-    .where(
-      and(
-        eq(plannedSessions.workspaceId, run.workspaceId),
-        eq(plannedSessions.courseId, run.courseId),
-        eq(plannedSessions.date, today),
-      ),
-    );
+  const today = zonedParts(new Date(), timezone).date;
   const kinds = run.exam ? ['exam'] : ['practice', 'flashcards', 'review'];
-  const match = rows
+  const match = planned
+    .filter(r => r.date === today)
     .map(r => r.content)
     .filter(s => s.status === 'planned' && !s.completedBy && kinds.includes(s.activity))
     .sort((a, b) => a.startMinutes - b.startMinutes)
