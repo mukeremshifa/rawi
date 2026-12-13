@@ -5,7 +5,9 @@ import type { Question } from '../../../shared/domain/types';
  * idea it turns on, and is used when it names no answer. Otherwise it is built from the question
  * for its format, and never states the accepted answer: a cloze says how each missing term or
  * number is shaped, multiple choice rules out one wrong option, and a numeric question gives the
- * method without the value. Ordering and matching give one part of the answer, never all of it.
+ * method without the value. A built cloze leads with its clue, what the term means or the section
+ * it comes from, and then gives only the term's first letter. Ordering and matching give one part
+ * of the answer, never all of it.
  * The same question always gets the same hint, since a run is read again on every visit.
  * Flashcards and self-checks are marked by the student and have none.
  */
@@ -13,7 +15,8 @@ export function hintFor(q: Question): string | null {
   const written = q.hint?.trim();
   if (written && q.format !== 'flashcard' && q.format !== 'self-check') {
     const answers = [...(q.blanks?.flat() ?? []), ...(q.correctIndices ?? []).map(i => q.options?.[i] ?? '')];
-    if (!answers.some(a => says(written, a))) return written;
+    if (!answers.some(a => says(written, a)))
+      return q.format === 'cloze' ? guard(`${written} ${cloze(q, true)}`, q.blanks?.flat() ?? []) : written;
   }
   switch (q.format) {
     case 'cloze':
@@ -51,8 +54,11 @@ const seed = (text: string) => {
 const count = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
 const NUMBER = /^[-−]?\d[\d,]*(?:\.\d+)?$/;
 
-/** The shape of each blank's first accepted answer: its first letter and length, or its digits. */
-function cloze(q: Question) {
+/**
+ * The shape of each blank's first accepted answer: its first letter and length, or its digits.
+ * After a clue a single term gives its first letter only.
+ */
+function cloze(q: Question, clued = false) {
   const shapes = (q.blanks ?? []).map(accepted => {
     const answer = accepted[0]?.trim() ?? '';
     if (NUMBER.test(answer)) {
@@ -73,7 +79,9 @@ function cloze(q: Question) {
         words > 1
           ? `is ${count(words, 'word')}, starting with ${first}`
           : letters >= 3
-            ? `starts with ${first} and has ${count(letters, 'letter')}`
+            ? clued
+              ? `starts with ${first}`
+              : `starts with ${first} and has ${count(letters, 'letter')}`
             : `has ${count(letters, 'letter')}`,
     };
   });

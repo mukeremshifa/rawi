@@ -3,6 +3,7 @@ import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import {
   ArrowLeftIcon,
   ArrowRightIcon,
+  BookOpenIcon,
   FlagIcon,
   GridIcon,
   LightbulbIcon,
@@ -510,6 +511,19 @@ export function Run() {
               attempt={item.feedback}
               answerShown={item.revealed}
             />
+            {/* A checked question shows where it comes from. It opens in a new tab so the run stays put. */}
+            {item.question.source?.versionId && item.question.source.blockIds.length > 0 && (
+              <Button asChild variant="ghost" size="sm" className="mt-snug">
+                <a
+                  href={`/materials/${item.question.source.materialId}/versions/${item.question.source.versionId}#block-${item.question.source.blockIds[0]}`}
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  <BookOpenIcon />
+                  Read the source
+                </a>
+              </Button>
+            )}
             {item.languageSupport && item.feedback.marksAvailable > 0 && (
               <p className="bg-primary-subtle text-primary-text mt-snug rounded-md px-3 py-2 text-base">
                 {item.feedback.marksAwarded >= 0.8 * item.feedback.marksAvailable

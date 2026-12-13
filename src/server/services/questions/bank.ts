@@ -128,7 +128,7 @@ function question(
     | 'blanks'
     | 'blockIds'
     | 'factIds'
-  > & { numeric?: VersionedQuestion['numeric'] },
+  > & { numeric?: VersionedQuestion['numeric']; hint?: string },
   origin: 'built' | 'generated',
   model?: string,
 ): VersionedQuestion {
@@ -156,6 +156,7 @@ function question(
   });
   return {
     ...content,
+    ...(b.hint?.trim() ? { hint: b.hint.trim() } : {}),
     id,
     courseId: '',
     origin,
@@ -193,8 +194,8 @@ function row(
 /**
  * Build every question code can make for these sections in the formats asked for, and save the
  * ones the bank does not hold yet. Code only, so it runs inside the request. A built multiple
- * choice whose options code would no longer choose, such as one with a near synonym of the key
- * among them, is retired.
+ * choice or fill-in blank that code would no longer make, such as one with a near synonym of the
+ * key among its options or one that blanks a word the section only mentions, is retired.
  */
 export async function ensureBuilt(tx: Transaction, scope: Scope, list: SectionContext[], formats: QuestionFormat[]) {
   const codeFormats = formats.filter(f => !MODEL.includes(f));
@@ -208,6 +209,8 @@ export async function ensureBuilt(tx: Transaction, scope: Scope, list: SectionCo
       state: bankItems.state,
       prompt: sql<string>`${bankItems.content}->>'prompt'`,
       template: sql<string | null>`${bankItems.content}->>'template'`,
+      explanation: sql<string>`${bankItems.content}->>'explanation'`,
+      hint: sql<string | null>`${bankItems.content}->>'hint'`,
       options: sql<string[] | null>`${bankItems.content}->'options'`,
       hash: bankItems.contentHash,
     })
@@ -233,22 +236,29 @@ export async function ensureBuilt(tx: Transaction, scope: Scope, list: SectionCo
   const seen = new Set(existing.map(keyOf));
   const byKey = new Map(existing.map(e => [keyOf(e), e]));
   const rows: (typeof bankItems.$inferInsert)[] = [];
-  const recased: { id: string; patch: Pick<Built, 'prompt' | 'explanation' | 'template'> }[] = [];
+  const recased: { id: string; patch: Pick<Built, 'prompt' | 'explanation' | 'template' | 'hint'> }[] = [];
   const built = new Set<string>();
   for (const ctx of list) {
-    for (const b of buildAll(codeFormats, ctx.facts, ctx.siblings, ctx.keyTerms)) {
+    for (const b of buildAll(codeFormats, ctx.facts, ctx.siblings, ctx.keyTerms, ctx.section)) {
       const key = keyOf({ materialId: ctx.section.materialId, key: ctx.section.key, hash: ctx.hash, ...b });
       built.add(key);
-      // The same item worded in other letter case, such as "aNNs" before acronyms kept theirs, is
-      // corrected in place so its results stay with it.
+      // The same item worded in other letter case, such as "aNNs" before acronyms kept theirs, or
+      // with a fuller explanation or a new hint, is corrected in place so its results stay with it.
       const held = byKey.get(key);
-      if (held && (held.prompt !== b.prompt.trim() || (held.template ?? undefined) !== b.template?.trim()))
+      if (
+        held &&
+        (held.prompt !== b.prompt.trim() ||
+          (held.template ?? undefined) !== b.template?.trim() ||
+          held.explanation !== b.explanation.trim() ||
+          (held.hint ?? undefined) !== (b.hint?.trim() || undefined))
+      )
         recased.push({
           id: held.id,
           patch: {
             prompt: b.prompt.trim(),
             explanation: b.explanation.trim(),
             ...(b.template ? { template: b.template } : {}),
+            ...(b.hint?.trim() ? { hint: b.hint.trim() } : {}),
           },
         });
       if (seen.has(key)) continue;
@@ -257,15 +267,14 @@ export async function ensureBuilt(tx: Transaction, scope: Scope, list: SectionCo
     }
   }
   const current = new Set(list.map(c => `${c.section.materialId}:${c.section.key}:${c.hash}`));
-  const stale = codeFormats.includes('multiple-choice')
-    ? existing.filter(
-        e =>
-          e.format === 'multiple-choice' &&
-          e.state === 'active' &&
-          current.has(`${e.materialId}:${e.key}:${e.hash}`) &&
-          !built.has(keyOf(e)),
-      )
-    : [];
+  const checked: QuestionFormat[] = codeFormats.filter(f => f === 'multiple-choice' || f === 'cloze');
+  const stale = existing.filter(
+    e =>
+      checked.includes(e.format as QuestionFormat) &&
+      e.state === 'active' &&
+      current.has(`${e.materialId}:${e.key}:${e.hash}`) &&
+      !built.has(keyOf(e)),
+  );
   if (stale.length)
     await tx
       .update(bankItems)
