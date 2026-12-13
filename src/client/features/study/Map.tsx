@@ -7,7 +7,15 @@ import type { ReactNode } from 'react';
 import { EmptyState, ErrorState, PageLoading } from '@/components/states';
 import { Button } from '@/components/ui/button';
 import type { ProgressData } from '@/features/progress/parts';
-import { STATE_LABEL, mapColumns, studyPlan, topicPath, type PlanTopic, type TopicState } from '@/features/study/plan';
+import {
+  STATE_LABEL,
+  mapColumns,
+  moduleRuns,
+  studyPlan,
+  topicPath,
+  type PlanTopic,
+  type TopicState,
+} from '@/features/study/plan';
 import { TopicMark } from '@/features/study/parts';
 import { useApi } from '@/lib/data';
 import { usePageMeta } from '@/lib/shell';
@@ -43,13 +51,14 @@ export function KnowledgeMap() {
         columns: columns.map((c, i) => ({ label: i === 0 ? 'Start here' : `Step ${i + 1}`, topics: c })),
       };
     }
-    const modules: { label: string; topics: OutlineTopic[] }[] = [];
-    for (const t of topics) {
-      const last = modules.at(-1);
-      if (last && last.label === t.module) last.topics.push(t);
-      else modules.push({ label: t.module, topics: [t] });
-    }
-    return { edges, columns: modules.map(m => ({ label: m.label || 'Topics', topics: m.topics })) };
+    const modules = moduleRuns(topics, t => t.module);
+    return {
+      edges,
+      columns: modules.map(m => ({
+        label: m.label || (modules.length > 1 ? 'Other topics' : 'Topics'),
+        topics: m.topics,
+      })),
+    };
   }, [outline.data]);
 
   const header = (
@@ -107,7 +116,8 @@ export function KnowledgeMap() {
       </div>
       {!layout.edges.length && (
         <p className="text-muted-foreground text-sm">
-          Your materials do not show any topic building on another yet, so the map follows the course order.
+          No topic builds on another yet, so the map follows the course order. A link appears when a reading for one
+          topic relies on a section that teaches another, so the map fills in as you add readings.
         </p>
       )}
     </>

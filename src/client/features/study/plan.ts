@@ -39,8 +39,32 @@ export interface PlanModule {
 }
 
 /**
- * The study plan: the outline's topics in order, each with its state, grouped by module when the
- * outline has modules. The current topic is the first one not learned yet, so a topic that needs
+ * Whether the outline reads as groups: most topics carry a week or unit label. Topics drawn from
+ * materials can take a label such as "Lecture 7" while their neighbours have none, and grouping
+ * those would repeat an unnamed group between each labelled one. Below the threshold the label is
+ * a small tag on a single list instead.
+ */
+export const groupsByModule = (modules: string[]) => modules.filter(m => m.trim()).length * 2 > modules.length;
+
+/**
+ * Runs of topics with the same module, in outline order, or one unnamed run when the outline does
+ * not read as groups.
+ */
+export function moduleRuns<T>(topics: T[], moduleOf: (t: T) => string) {
+  if (!groupsByModule(topics.map(moduleOf))) return [{ label: '', topics }];
+  const runs: { label: string; topics: T[] }[] = [];
+  for (const t of topics) {
+    const label = moduleOf(t).trim();
+    const last = runs.at(-1);
+    if (last && last.label === label) last.topics.push(t);
+    else runs.push({ label, topics: [t] });
+  }
+  return runs;
+}
+
+/**
+ * The study plan: the outline's topics in order, each with its state, grouped by module when most
+ * topics have one. The current topic is the first one not learned yet, so a topic that needs
  * work comes back before new ones further down.
  */
 export function studyPlan(topics: OutlineTopic[], mastery: TopicMastery[]) {
@@ -58,14 +82,11 @@ export function studyPlan(topics: OutlineTopic[], mastery: TopicMastery[]) {
   const learned = items.filter(i => i.state === 'learned' || i.state === 'secure').length;
   const secure = items.filter(i => i.state === 'secure').length;
   const current = items.find(i => i.state === 'new' || i.state === 'started') ?? items.find(i => i.due) ?? null;
-  const modules: PlanModule[] = [];
-  for (const item of items) {
-    const label = item.topic.module.trim();
-    const last = modules.at(-1);
-    if (last && last.label === label) last.topics.push(item);
-    else modules.push({ label, topics: [item], learned: 0 });
-  }
-  for (const m of modules) m.learned = m.topics.filter(t => t.state === 'learned' || t.state === 'secure').length;
+  const modules: PlanModule[] = moduleRuns(items, i => i.topic.module).map(run => ({
+    label: run.label,
+    topics: run.topics,
+    learned: run.topics.filter(t => t.state === 'learned' || t.state === 'secure').length,
+  }));
   // One unnamed group reads as a plain list. Several groups keep their labels, an unnamed one says so.
   return { items, modules, learned, secure, current, total: items.length };
 }
