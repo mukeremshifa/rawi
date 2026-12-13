@@ -30,6 +30,9 @@ const ORDER: Record<MasteryLevel, number> = { shaky: 0, 'not-checked': 2, learni
 const explainText = (heading: string) => `Explain "${heading}".`;
 const checkText = (heading: string) => `Ask me a question on "${heading}".`;
 
+const same = (a: { materialId: string; key: string }, b: { materialId: string; key: string }) =>
+  a.materialId === b.materialId && a.key === b.key;
+
 interface Ranked {
   ref: { materialId: string; key: string };
   heading: string;
@@ -123,6 +126,10 @@ export async function nextMove(
     return { label: 'Talk me through it', text: 'Talk me through that question.', action: 'discuss' };
   const questions = recent.filter(m => m.provenance?.check).length;
   if (questions >= QUESTIONS) return { label: 'Wrap up the session', end: true };
+  // The step the tutor offered with its last reply. Without one, such as when its call failed or ran
+  // out of budget, the guide chooses as before.
+  const offered = recent[0]?.role === 'tutor' ? recent[0].provenance?.next : undefined;
+  if (offered && ('end' in offered || !offered.focus || list.some(r => same(r.ref, offered.focus!)))) return offered;
   if (!questions && list.some(r => r.due))
     return { label: 'Start with a review question', text: 'Ask me a review question.', action: 'check' };
   // After an explanation, check that section. Otherwise explain the weakest section not yet explained.

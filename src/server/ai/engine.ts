@@ -561,7 +561,7 @@ export async function* runStream<I>(
             break;
           }
           text += next.value;
-          if (held && text.length < PREAMBLE_CHARS) continue;
+          if (held && text.length < PREAMBLE_CHARS && !loop!.kit.shows?.(text)) continue;
           yield show(held ? text : next.value);
           held = false;
           // Checkpoint about every 400 characters, so a lost connection keeps most of the reply.

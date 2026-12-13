@@ -14,6 +14,12 @@ export type TutorMessageProvenance = Pick<TutorTurn, 'model' | 'stage' | 'ground
   check?: { runId: string; itemId: string };
   /** A student turn Rawi sent for the student, such as the follow-up after a wrong answer. Not shown. */
   auto?: true;
+  /** The step the tutor offered after this reply. The guide's own choice stands in when there is none. */
+  next?: NextMove;
+  /** What the tutor's tools did that the student should know, written by code, such as a planned review. */
+  done?: string[];
+  /** The reply taught a topic no reading in the course teaches yet. */
+  uncovered?: true;
 };
 /** What an automatic follow-up asks, after a bank question in the session is answered wrongly. */
 export const FOLLOW_UP_TEXT = 'Talk me through that question.';

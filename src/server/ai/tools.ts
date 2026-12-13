@@ -49,6 +49,11 @@ export interface Toolkit<I> {
   maxSteps: number;
   /** Tokens across the loop's calls, input and output. A step that would pass it is the reply. */
   maxTokens: number;
+  /**
+   * Whether text a step holds back, in case it only announces a tool call, can be shown before the
+   * usual length is reached, such as once its first sentence is plainly part of the reply.
+   */
+  shows?: (held: string) => boolean;
 }
 
 /** A refusal the model can act on, such as an id that does not exist. */

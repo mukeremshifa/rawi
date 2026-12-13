@@ -145,11 +145,11 @@ export function TopicPage() {
           description={
             s.mentions.length
               ? 'It is only mentioned in passing. Read where it comes up, add a material that teaches it, or ask the tutor.'
-              : 'Add a material that teaches it, or ask the tutor about it.'
+              : `Add the reading that covers ${topic.title}, such as the chapter or paper your course sets for it. Until then the tutor explains it from general knowledge, marked as not from your materials.`
           }
           action={
             <Button asChild variant="secondary">
-              <Link to={`/course/${id}/materials`}>Add materials</Link>
+              <Link to={`/course/${id}/materials`}>Add the reading</Link>
             </Button>
           }
         />
