@@ -22,6 +22,11 @@ export interface Fact {
   blockIds: string[];
   confidence: number;
 }
+/** What a section says about itself, for choosing and hinting blanks. */
+export interface About {
+  heading?: string | null;
+  summary?: string | null;
+}
 export interface Built {
   format: QuestionFormat;
   difficulty: Difficulty;
@@ -36,6 +41,8 @@ export interface Built {
   sequence?: string[];
   template?: string;
   blanks?: string[][];
+  /** A clue that names no answer, such as what a blanked term means or where it is taught. */
+  hint?: string;
 }
 
 /** Facts code may build from. A lower bar would put an unsure reading in front of a student as fact. */
@@ -74,21 +81,28 @@ const lower = (text: string, context = text) => {
   return proper ? text : text.charAt(0).toLowerCase() + text.slice(1);
 };
 /**
- * What a definition says without its term: "The standard error is the spread of…" gives "the
- * spread of…". Null when the rest still names the term, since asking for it would give it away.
+ * A definition split at its verb: "The standard error is the spread of…" gives the verb `is` and
+ * the rest "the spread of…". The verb is null when the text does not open with its term. Null when
+ * the rest still names the term, since asking for it would give it away.
  */
-const meaning = (f: Fact) => {
-  const rest = f.text
-    .trim()
-    .replace(
-      new RegExp(
-        `^(?:(?:the|a|an)\\s+)?${escape(f.subject)}\\s*(?:\\([^)]*\\)\\s*)?(?:is defined as|refers to|is|are|means|describes)\\s+`,
-        'i',
-      ),
-      '',
-    );
-  return rest.length >= 12 && !` ${normal(rest)} `.includes(` ${normal(f.subject)} `) ? rest : null;
+const definitionParts = (f: Fact) => {
+  const m = new RegExp(
+    `^(?:(?:the|a|an)\\s+)?${escape(f.subject)}\\s*(?:\\([^)]*\\)\\s*)?(is defined as|refers to|is|are|means|describes)\\s+`,
+    'i',
+  ).exec(f.text.trim());
+  const rest = m ? f.text.trim().slice(m[0].length) : f.text.trim();
+  if (rest.length < 12 || ` ${normal(rest)} `.includes(` ${normal(f.subject)} `)) return null;
+  return { verb: m?.[1]?.toLowerCase() ?? null, rest };
 };
+/** What a definition says without its term: "The standard error is the spread of…" gives "the spread of…". */
+const meaning = (f: Fact) => definitionParts(f)?.rest ?? null;
+/** A sentence, unless it was clipped short. */
+const ending = (text: string) => (text.endsWith('…') ? text : sentence(text));
+/** A phrase as the end of a question: no closing full stop, and a question mark. */
+const asked = (text: string) => `${text.trim().replace(/[.!?:]+$/, '')}?`;
+/** Whether a term appears in a text as whole words, ignoring case. */
+const mentions = (text: string, term: string) =>
+  new RegExp(`(?<![\\p{L}\\p{N}])${escape(term)}(?![\\p{L}\\p{N}])`, 'iu').test(text);
 
 /** Words that carry no meaning of their own when two definitions are compared. */
 const FILLER = new Set(
@@ -178,45 +192,97 @@ export function flashcards(facts: Fact[]): Built[] {
 
 /**
  * A cloze blanks one thing the fact itself states: the term a definition defines, a number as the
- * material writes it, or a key term of the section that appears in a fact.
+ * material writes it, or a key term of the section that appears in a fact. A key term is blanked
+ * only when the material defines it, the section's heading or summary names it, or more than one
+ * fact states it, and never where it is possessive or part of a longer word, so a word the digest happened to list, such as "stopgap",
+ * is not asked for. The explanation adds what the
+ * material says beside the sentence: the term's definition, or another fact on the same thing. The
+ * hint gives that definition, or the section the term belongs to, before the term's shape.
  */
-export function clozes(facts: Fact[], keyTerms: string[]): Built[] {
+export function clozes(facts: Fact[], keyTerms: string[], siblings: Fact[] = [], section: About = {}): Built[] {
+  const heading = section.heading ?? '';
   const out: Built[] = [];
-  for (const f of facts.filter(f => f.confidence >= SURE)) {
+  const sure = facts.filter(f => f.confidence >= SURE);
+  const material = [...sure, ...siblings.filter(g => g.confidence >= SURE)];
+  const where = heading.trim() ? `It comes from the section "${heading.trim()}".` : undefined;
+  // The summary's opening sentence, for when the material gives nothing else beside a fact. It is
+  // left out when it says much the same as the fact.
+  const gist = (section.summary ?? '').trim().split(/(?<=[.!?])\s+/)[0] ?? '';
+  const context = (f: Fact) => {
+    const x = words(gist),
+      y = words(f.text);
+    let shared = 0;
+    for (const w of x) if (y.has(w)) shared++;
+    return gist.length >= 20 && shared / Math.max(1, x.size) < 0.6 ? sentence(gist) : null;
+  };
+  /** Another fact of this section on the same thing, to say beside the one asked about. */
+  const beside = (f: Fact, about: (g: Fact) => boolean) => sure.find(g => g.id !== f.id && about(g));
+  const definitionOf = (term: string) =>
+    [...sure, ...siblings].find(
+      g => g.kind === 'definition' && g.confidence >= SURE && normal(g.subject) === normal(term) && meaning(g),
+    );
+  for (const f of sure) {
     if (f.kind === 'definition') {
       const rest = meaning(f);
-      if (rest)
-        out.push({
-          format: 'cloze',
-          difficulty: 'recall',
-          factIds: [f.id],
-          blockIds: f.blockIds,
-          prompt: 'Fill in the term.',
-          template: `___: ${lower(sentence(rest), f.text)}`,
-          blanks: [[f.subject]],
-          explanation: `${f.subject}: ${lower(sentence(rest), f.text)}`,
-        });
+      if (!rest) continue;
+      const also = beside(f, g => g.kind !== 'definition' && mentions(g.text, f.subject));
+      out.push({
+        format: 'cloze',
+        difficulty: 'recall',
+        factIds: [f.id],
+        blockIds: f.blockIds,
+        prompt: 'Fill in the term.',
+        template: `___: ${lower(sentence(rest), f.text)}`,
+        blanks: [[f.subject]],
+        explanation: [`${f.subject}: ${lower(sentence(rest), f.text)}`, also ? sentence(also.text) : context(f)]
+          .filter(Boolean)
+          .join(' '),
+        hint: where,
+      });
     } else if (f.kind === 'number' && f.value !== null) {
       const written = [...f.text.matchAll(/-?\d[\d,]*(?:\.\d+)?/g)].find(
         m => Number(m[0].replace(/,/g, '')) === f.value,
       );
-      if (written)
-        out.push({
-          format: 'cloze',
-          difficulty: 'recall',
-          factIds: [f.id],
-          blockIds: f.blockIds,
-          prompt: 'Fill in the number.',
-          template: sentence(f.text.slice(0, written.index) + '___' + f.text.slice(written.index! + written[0].length)),
-          blanks: [distinctAnswers([written[0], String(f.value)])],
-          explanation: sentence(f.text),
-        });
+      if (!written) continue;
+      // Beside a number goes another figure on the same measure, so the explanation gives a comparison.
+      const unit = normal(f.unit ?? '');
+      const also = beside(
+        f,
+        g => g.kind === 'number' && g.value !== null && g.value !== f.value && !!unit && normal(g.unit ?? '') === unit,
+      );
+      out.push({
+        format: 'cloze',
+        difficulty: 'recall',
+        factIds: [f.id],
+        blockIds: f.blockIds,
+        prompt: 'Fill in the number.',
+        template: sentence(f.text.slice(0, written.index) + '___' + f.text.slice(written.index! + written[0].length)),
+        blanks: [distinctAnswers([written[0], String(f.value)])],
+        explanation: [
+          sentence(f.text),
+          also ? `The section also gives: ${lower(sentence(also.text), also.text)}` : context(f),
+        ]
+          .filter(Boolean)
+          .join(' '),
+        hint: where,
+      });
     } else if (f.kind === 'fact') {
       const term = keyTerms
-        .filter(t => t.length >= 4 && new RegExp(`\\b${escape(t)}\\b`, 'i').test(f.text))
+        .filter(
+          t =>
+            t.length >= 4 &&
+            mentions(f.text, t) &&
+            !new RegExp(`(?<![\\p{L}\\p{N}])${escape(t)}(?:'s|’s|-\\p{L})`, 'iu').test(f.text) &&
+            (definitionOf(t) ||
+              mentions(`${heading} ${section.summary ?? ''}`, t) ||
+              material.filter(g => mentions(g.text, t)).length >= 2),
+        )
         .sort((a, b) => b.length - a.length)[0];
       if (!term) continue;
-      const at = new RegExp(`\\b${escape(term)}\\b`, 'i').exec(f.text)!;
+      const at = new RegExp(`(?<![\\p{L}\\p{N}])${escape(term)}(?![\\p{L}\\p{N}])`, 'iu').exec(f.text)!;
+      const defined = definitionOf(term);
+      const also = defined ? null : beside(f, g => mentions(g.text, term));
+      const parts = defined && definitionParts(defined);
       out.push({
         format: 'cloze',
         difficulty: 'recall',
@@ -225,7 +291,12 @@ export function clozes(facts: Fact[], keyTerms: string[]): Built[] {
         prompt: 'Fill in the missing term.',
         template: sentence(f.text.slice(0, at.index) + '___' + f.text.slice(at.index + at[0].length)),
         blanks: [distinctAnswers([at[0], term])],
-        explanation: sentence(f.text),
+        explanation: [sentence(f.text), defined ? sentence(defined.text) : also ? sentence(also.text) : context(f)]
+          .filter(Boolean)
+          .join(' '),
+        hint: parts
+          ? `It ${parts.verb === 'describes' || parts.verb === 'refers to' ? parts.verb : 'means'} ${lower(ending(clip(parts.rest, 160)), defined.text)}`
+          : where,
       });
     }
   }
@@ -306,6 +377,40 @@ function nearby(value: number) {
 }
 
 /**
+ * "Which term describes the membrane as…?" when the material says the term describes it, "Which
+ * term refers to…?" when it says that, and "Which term means…?" otherwise.
+ */
+function definitionStem(f: Fact) {
+  const { verb, rest } = definitionParts(f)!;
+  const asks = verb === 'describes' || verb === 'refers to' ? verb : 'means';
+  return `Which term ${asks} ${asked(lower(rest, f.text))}`;
+}
+
+/** Words that open a noun phrase already, so no article goes before them. */
+const DETERMINERS = new Set('the a an this that these those its their his her each every one'.split(' '));
+/**
+ * The question for a number, from what the fact counts. A count names its unit first ("bales of
+ * cotton landed at Port Calloway in 1760") and is asked "How many…?" when a verb follows, or "What
+ * is the number of…?". Anything else is a quantity and is asked "What is the…?".
+ */
+function numberStem(f: Fact) {
+  const subject = f.subject.trim().replace(/[.?!]+$/, '');
+  const unit = normal(f.unit ?? '');
+  if (unit && ` ${normal(subject)} `.startsWith(` ${unit} `)) {
+    // "bales of cotton landed at Port Calloway" reads as a question after "how many", but
+    // "tenants surveyed" needs "were", which code cannot tell, so it is asked as a number of.
+    const after = normal(subject).slice(unit.length).trim();
+    return /^(?:of [\p{L} ]+? )?\p{L}+ed (?:at|in|on|into|from|to|by|during|between|over|per)\b/u.test(after)
+      ? `According to the material, how many ${asked(lower(subject, f.text))}`
+      : `According to the material, what is the number of ${asked(lower(subject, f.text))}`;
+  }
+  const first = subject.split(/\s+/)[0]!.toLowerCase();
+  const phrase = lower(subject, f.text);
+  const article = DETERMINERS.has(first) || phrase.charAt(0) !== phrase.charAt(0).toLowerCase() ? '' : 'the ';
+  return `According to the material, what is ${article}${asked(phrase)}`;
+}
+
+/**
  * Multiple choice that needs no model. A definition is asked as "which term means", with sibling
  * terms as the wrong answers. A number is asked for its value, with sibling values of the same
  * unit, or near values when there are too few.
@@ -342,7 +447,7 @@ export function choices(own: Fact[], siblings: Fact[]): Built[] {
         difficulty: 'recall',
         factIds: [f.id],
         blockIds: f.blockIds,
-        prompt: `Which term means: ${lower(sentence(rest), f.text)}`,
+        prompt: definitionStem(f),
         options,
         correctIndices: [index],
         answer: f.subject,
@@ -368,7 +473,7 @@ export function choices(own: Fact[], siblings: Fact[]): Built[] {
         difficulty: 'recall',
         factIds: [f.id],
         blockIds: f.blockIds,
-        prompt: `According to the material, what is ${lower(f.subject, f.text)}?`,
+        prompt: numberStem(f),
         options,
         correctIndices: [index],
         answer: show(f.value),
@@ -380,10 +485,16 @@ export function choices(own: Fact[], siblings: Fact[]): Built[] {
 }
 
 /** Every question code can build for a section in the formats asked for. */
-export function buildAll(formats: QuestionFormat[], own: Fact[], siblings: Fact[], keyTerms: string[]): Built[] {
+export function buildAll(
+  formats: QuestionFormat[],
+  own: Fact[],
+  siblings: Fact[],
+  keyTerms: string[],
+  section: About = {},
+): Built[] {
   const out: Built[] = [];
   if (formats.includes('flashcard')) out.push(...flashcards(own));
-  if (formats.includes('cloze')) out.push(...clozes(own, keyTerms));
+  if (formats.includes('cloze')) out.push(...clozes(own, keyTerms, siblings, section));
   if (formats.includes('matching')) out.push(...matchings(own, siblings));
   if (formats.includes('ordering')) out.push(...orderings(own));
   if (formats.includes('multiple-choice')) out.push(...choices(own, siblings));
