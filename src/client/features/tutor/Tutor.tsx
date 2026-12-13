@@ -816,6 +816,21 @@ export function Tutor() {
                             : `${m.provenance.droppedCitations} citations did not match your materials and were removed.`}
                         </span>
                       )}
+                      {m.provenance?.done?.map(line => (
+                        <span key={line}>{line}</span>
+                      ))}
+                      {m.provenance?.uncovered && m.provenance.grounding === 'general' && (
+                        <span>
+                          No reading in this course teaches this yet.{' '}
+                          <Link
+                            className="text-primary-text underline-offset-2 hover:underline"
+                            to={`/course/${d.session.courseId}/materials`}
+                          >
+                            Add the reading that covers it
+                          </Link>{' '}
+                          and later answers come from it.
+                        </span>
+                      )}
                     </div>
                   )}
                   {!tutor && m.state === 'failed' && (
