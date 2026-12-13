@@ -185,6 +185,7 @@ export function DocumentBlocks({
   assetUrl,
   highlight,
   aside,
+  after,
   className,
 }: {
   blocks: DocumentBlock[];
@@ -192,6 +193,8 @@ export function DocumentBlocks({
   assetUrl: (assetId: string) => string;
   highlight?: string | null;
   aside?: (block: DocumentBlock) => ReactNode;
+  /** Shown after a block, outside it, such as what Rawi found in the section a heading starts. */
+  after?: (block: DocumentBlock) => ReactNode;
   className?: string;
 }) {
   let lastPage = 0;
@@ -217,6 +220,7 @@ export function DocumentBlocks({
               <BlockView block={block} assetUrl={assetUrl} />
               {aside?.(block)}
             </div>
+            {after?.(block)}
           </Fragment>
         );
       })}

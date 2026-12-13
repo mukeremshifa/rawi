@@ -93,6 +93,18 @@ export interface MaterialVersion {
   /** A failed conversion that the learner may start again. */
   retryable: boolean;
 }
+/** What Rawi found in one section of a version, shown under its heading in the reader. */
+export interface ReaderSection {
+  id: string;
+  key: string;
+  /** Null for the lead, the text before the first heading. */
+  headingBlockId: string | null;
+  /** The blocks under the heading, without the heading itself. */
+  blockIds: string[];
+  summary: string | null;
+  /** Key terms in the section's order, each with a definition where the course's materials give one. */
+  terms: { term: string; definition: string | null }[];
+}
 export interface UploadState {
   id: string;
   courseId: string;
