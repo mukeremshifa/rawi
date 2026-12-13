@@ -312,10 +312,11 @@ export interface PlanInput {
   due: ReviewDue[];
   /** Each topic's mastery, from marked answers. It decides which topics read as weak. */
   mastery?: TopicMastery[];
-  /** Set when a tutor session or exam is part-finished and can be resumed. */
-  resumable?: { courseId: string; title: string; to: string; kind: Suggestion['kind'] };
   now?: Date;
 }
+
+/** A suggestion as the plan ranks it. The server adds the link from its kind and topic. */
+export type PlannedSuggestion = Omit<Suggestion, 'to'>;
 
 /**
  * Today's suggested work, across every course, with a stated reason for each.
@@ -332,15 +333,15 @@ export interface PlanInput {
  * ── How the ordering is decided ───────────────────────────────────────────
  *
  * Weights, summed from a few local rules, then sorted. In descending force:
- * unfinished work, then today's planned sessions, then the check-in, then
- * repeated mistakes, then reviews that have come due, then topics with weak
- * mastery weighted by assessment proximity and the assessment's share of the
- * grade.
+ * today's planned sessions, then the check-in, then repeated mistakes, then
+ * work on topics an assessment within a week covers, then reviews that have come
+ * due, then topics with weak mastery weighted by assessment proximity and the
+ * assessment's share of the grade.
  */
-export function buildPlan(input: PlanInput): Suggestion[] {
+export function buildPlan(input: PlanInput): PlannedSuggestion[] {
   const { courses, topics, attempts, assessments, checkIns, todaysSessions } = input;
   const now = input.now ?? new Date();
-  const suggestions: Suggestion[] = [];
+  const suggestions: PlannedSuggestion[] = [];
   const checkIn = todaysCheckIn(checkIns, now, input.timezone);
   const active = courses.filter(c => !c.archived);
   const courseName = new Map(active.map(c => [c.id, c.name]));
@@ -353,20 +354,6 @@ export function buildPlan(input: PlanInput): Suggestion[] {
       topic,
       allMaterials.filter(m => m.courseId === topic.courseId),
     );
-
-  /* 1 — Resume. Nothing outranks work already started. */
-  if (input.resumable) {
-    suggestions.push({
-      id: 'sug-resume',
-      courseId: input.resumable.courseId,
-      title: input.resumable.title,
-      reason: 'You left this part-finished. Picking it up is cheaper than starting again.',
-      minutes: 20,
-      to: input.resumable.to,
-      kind: input.resumable.kind,
-      weight: 100,
-    });
-  }
 
   /* 2 — What the student planned for today. Their decision beats ours. */
   for (const session of todaysSessions) {
@@ -381,7 +368,6 @@ export function buildPlan(input: PlanInput): Suggestion[] {
           courseName.has(session.courseId) ? ` in ${courseName.get(session.courseId)}` : ''
         }.`,
       minutes: session.durationMinutes,
-      to: `/planner?session=${session.id}`,
       kind:
         session.activity === 'tutor'
           ? 'tutor'
@@ -418,12 +404,7 @@ export function buildPlan(input: PlanInput): Suggestion[] {
         reason:
           'Nothing recorded yet, so this is a starting point rather than a recommendation. After a session or two the plan will have something to work from.',
         minutes: 20,
-        to:
-          chosen === 'tutor'
-            ? `/course/${course.id}/tutor/new?topic=${topic.id}`
-            : chosen === 'read'
-              ? `/course/${course.id}/materials`
-              : `/course/${course.id}/practice/new?topic=${topic.id}`,
+        topicId: topic.id,
         kind: chosen === 'tutor' ? 'tutor' : chosen === 'read' ? 'materials' : 'practice',
         weight: 80,
       });
@@ -448,7 +429,6 @@ export function buildPlan(input: PlanInput): Suggestion[] {
           reason:
             'You said this one is not landing. More testing would not help: an explanation and a worked example will.',
           minutes: 25,
-          to: `/course/${topic.courseId}/tutor/new?topic=${topic.id}`,
           topicId: topic.id,
           kind: 'tutor',
           weight: 95,
@@ -460,7 +440,6 @@ export function buildPlan(input: PlanInput): Suggestion[] {
           title: `Re-read the material on ${topic.title}`,
           reason: 'You said this one is not landing. The reading is the explanation available here.',
           minutes: 20,
-          to: `/course/${topic.courseId}/materials`,
           topicId: topic.id,
           kind: 'materials',
           weight: 95,
@@ -473,7 +452,6 @@ export function buildPlan(input: PlanInput): Suggestion[] {
           reason:
             'You said this one is not landing. There is no readable material for this topic, so this is practice with feedback rather than an explanation.',
           minutes: 20,
-          to: `/course/${topic.courseId}/practice/new?topic=${topic.id}`,
           topicId: topic.id,
           kind: 'practice',
           weight: 95,
@@ -499,14 +477,34 @@ export function buildPlan(input: PlanInput): Suggestion[] {
           : ' There is no readable material for the tutor to use on this topic, so this retries the question itself.'
       }`,
       minutes: 15,
-      to: canTutor
-        ? `/course/${topic.courseId}/tutor/new?topic=${topic.id}&question=${mistake.questionId}&attempt=${mistake.lastAttemptId}`
-        : `/course/${topic.courseId}/practice/new?questions=${mistake.questionId}&retry=${mistake.lastAttemptId}`,
       topicId: topic.id,
       kind: canTutor ? 'tutor' : 'practice',
       weight: 85,
     });
   }
+
+  /* An assessment within a week puts work on two of the topics it covers above
+     reviews elsewhere, which weigh 60 to 70, and below repeated mistakes at 85.
+     The reason names the deadline. More than two would crowd out every other
+     course. */
+  const coveringOf = (topic: StudyTopic) => {
+    const covering = upcomingAssessments(
+      assessments.filter(a => a.courseId === topic.courseId),
+      now,
+      input.timezone,
+    ).find(a => a.topicIds.length === 0 || a.topicIds.includes(topic.id));
+    return covering ? { covering, daysAway: daysUntil(covering.date, now, input.timezone) } : undefined;
+  };
+  let boosted = 0;
+  const nearWeight = (near: { covering: DatedAssessment; daysAway: number } | undefined) => {
+    if (!near || near.daysAway > 7 || boosted >= 2) return null;
+    boosted++;
+    return 71 + Math.min(13, gradeWeight(near.covering) + (7 - near.daysAway));
+  };
+  const deadlineClause = ({ covering, daysAway }: { covering: DatedAssessment; daysAway: number }) =>
+    `${covering.title} is ${
+      daysAway === 0 ? 'today' : daysAway === 1 ? 'tomorrow' : `in ${daysAway} days`
+    } and covers this topic.`;
 
   /* 6 — Reviews that have come due. */
   const activeTopics = topics.filter(t => active.some(c => c.id === t.courseId));
@@ -519,18 +517,17 @@ export function buildPlan(input: PlanInput): Suggestion[] {
        topic's only questions were essays. */
     const chosen = bestActivity('flashcards', capabilitiesOf(topic));
     if (chosen !== 'flashcards' && chosen !== 'practice') continue;
+    const near = coveringOf(topic);
+    const boost = nearWeight(near);
     suggestions.push({
       id: `sug-review-${topic.id}`,
       courseId: topic.courseId,
       title: `Review ${topic.title}`,
-      reason: `${reviewReason(review.daysSince)}${substitutionNote('flashcards', chosen)}`,
+      reason: `${near && near.daysAway <= 7 ? `${deadlineClause(near)} ` : ''}${reviewReason(review.daysSince)}${substitutionNote('flashcards', chosen)}`,
       minutes: 10,
-      to: `/course/${topic.courseId}/practice/new?topic=${topic.id}${
-        chosen === 'flashcards' ? '&activity=flashcards' : ''
-      }`,
       topicId: topic.id,
       kind: 'review',
-      weight: 60 + Math.min(review.daysSince, 10),
+      weight: boost ?? 60 + Math.min(review.daysSince, 10),
     });
   }
 
@@ -551,19 +548,14 @@ export function buildPlan(input: PlanInput): Suggestion[] {
     const preferredActivity = level === 'not-checked' ? 'tutor' : 'practice';
     const chosen = bestActivity(preferredActivity, capabilities);
 
-    const covering = upcomingAssessments(
-      assessments.filter(a => a.courseId === topic.courseId),
-      now,
-      input.timezone,
-    ).find(a => a.topicIds.length === 0 || a.topicIds.includes(topic.id));
-    const daysAway = covering ? daysUntil(covering.date, now, input.timezone) : 999;
+    const near = coveringOf(topic);
+    const covering = near?.covering;
+    const daysAway = near?.daysAway ?? 999;
     const proximity = daysAway <= 7 ? 20 : daysAway <= 14 ? 12 : daysAway <= 28 ? 6 : 0;
 
-    const weight = levelWeight[level] + gradeWeight(covering) + proximity;
+    const weight = (chosen ? nearWeight(near) : null) ?? levelWeight[level] + gradeWeight(covering) + proximity;
 
-    const assessmentClause = covering
-      ? ` ${covering.title} is in ${daysAway} day${daysAway === 1 ? '' : 's'} and covers it.`
-      : '';
+    const assessmentClause = near ? ` ${deadlineClause(near)}` : '';
 
     const reason = `${MASTERY_REASON[level]}${assessmentClause}${
       level === 'not-checked' && covering?.weightPercent !== undefined && covering.weightPercent >= 25
@@ -580,22 +572,12 @@ export function buildPlan(input: PlanInput): Suggestion[] {
         title: `Add material for ${topic.title}`,
         reason: NO_CONTENT_REASON,
         minutes: 10,
-        to: `/course/${topic.courseId}/materials`,
         topicId: topic.id,
         kind: 'setup',
         weight: Math.max(1, weight - 40),
       });
       continue;
     }
-
-    const to =
-      chosen === 'tutor'
-        ? `/course/${topic.courseId}/tutor/new?topic=${topic.id}`
-        : chosen === 'read'
-          ? `/course/${topic.courseId}/materials`
-          : chosen === 'flashcards'
-            ? `/course/${topic.courseId}/practice/new?topic=${topic.id}&activity=flashcards`
-            : `/course/${topic.courseId}/practice/new?topic=${topic.id}`;
 
     suggestions.push({
       id: `sug-topic-${topic.id}`,
@@ -611,7 +593,6 @@ export function buildPlan(input: PlanInput): Suggestion[] {
       } ${topic.title}`,
       reason: `${reason}${substitutionNote(preferredActivity, chosen)}`,
       minutes: chosen === 'tutor' ? 25 : 15,
-      to,
       topicId: topic.id,
       kind:
         chosen === 'tutor'
@@ -649,7 +630,6 @@ export function buildPlan(input: PlanInput): Suggestion[] {
               }. Timed practice is now worth more than more reading.`
             : `${daysAway} days to ${soon.title}, and your last timed attempt was ${daysSinceExam} days ago. Writing under time is a separate skill from knowing the material.`,
         minutes: 25,
-        to: `/course/${soon.courseId}/exams`,
         kind: 'exam',
         weight: daysAway <= 7 ? 70 : 40,
       });
@@ -672,7 +652,6 @@ export function buildPlan(input: PlanInput): Suggestion[] {
         title: 'A short flashcard round',
         reason: `You said you have about ${available} minutes today. This fits, and keeps the streak of contact with the material.`,
         minutes: Math.min(10, available),
-        to: `/course/${course}/practice/new?activity=flashcards`,
         kind: 'review',
         weight: 96,
       });
@@ -690,7 +669,7 @@ export function buildPlan(input: PlanInput): Suggestion[] {
   return suggestions
     .sort((a, b) => b.weight - a.weight)
     .filter(s => {
-      const key = s.sessionId ? `session:${s.sessionId}` : `${s.kind}:${s.topicId ?? s.to}`;
+      const key = s.sessionId ? `session:${s.sessionId}` : `${s.kind}:${s.topicId ?? s.id}`;
       if (seen.has(key)) return false;
       seen.add(key);
       return true;
