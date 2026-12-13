@@ -111,12 +111,18 @@ export function courseProgress(topics: { id: string; courseId: string }[], maste
 
 export const topicPath = (courseId: string, topicId: string) => `/course/${courseId}/topics/${topicId}`;
 
-/** A return path a practice run may go back to: a topic page in the same course, nothing else. */
+/**
+ * A return path a practice run may go back to: a topic page in the same course, or a passage in
+ * the reader, nothing else.
+ */
 export function returnPath(from: string | null, courseId: string) {
   if (!from) return null;
   const match = /^\/course\/([0-9a-f-]{36})\/topics\/([0-9a-f-]{36})$/.exec(from);
-  return match && match[1] === courseId ? from : null;
+  if (match) return match[1] === courseId ? from : null;
+  return /^\/materials\/[0-9a-f-]{36}(\/versions\/[0-9a-f-]{36})?(#block-[0-9a-f-]{36})?$/.test(from) ? from : null;
 }
+/** What a return path leads back to, for its button. */
+export const returnName = (path: string) => (path.startsWith('/materials/') ? 'the material' : 'the topic');
 
 /**
  * Columns for the knowledge map: a topic sits one column after the furthest topic it builds on,

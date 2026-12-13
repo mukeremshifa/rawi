@@ -144,6 +144,8 @@ export const scopeInput = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('course') }),
   // A material's current sections, saved as a selection named after it.
   z.strictObject({ kind: z.literal('material'), materialId: uuid }),
+  // One section of a material's current version, saved as a selection named after it.
+  z.strictObject({ kind: z.literal('section'), materialId: uuid, key: z.string().min(1).max(2000) }),
   z.strictObject({
     kind: z.literal('sections'),
     id: uuid,
