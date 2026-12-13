@@ -3,7 +3,8 @@ import { z } from 'zod';
 import { uuid } from '../../shared/contracts/workspace';
 import * as tutoring from '../services/tutoring';
 import { rememberSession, replyConnection, streamReply, type ReplyEvent } from '../services/ai/tutor';
-import { newTutorInput, tutorMessageInput, tutorMetadataInput } from '../../shared/contracts/tutor';
+import { FOLLOW_UP_TEXT, newTutorInput, tutorMessageInput, tutorMetadataInput } from '../../shared/contracts/tutor';
+import { ApiError } from '../errors';
 import { writeInput, pageQuery } from '../../shared/contracts/learning';
 import { jsonInput, type BackendContext } from '../http';
 import { runAgent } from '../services/agent/loop';
@@ -110,7 +111,11 @@ function replyStream(
  * the first token waits for one request rather than two. The saved session comes first.
  */
 tutorRoutes.post('/tutor/:id/ask', async c => {
-  const input = await jsonInput(c, tutorMessageInput);
+  const sent = await jsonInput(c, tutorMessageInput);
+  // An automatic follow-up only talks through the last question, in Rawi's own words.
+  if (sent.auto && sent.action !== 'discuss')
+    throw new ApiError(400, 'invalid_input', 'An automatic follow-up can only talk through a question.');
+  const input = sent.auto ? { ...sent, text: FOLLOW_UP_TEXT } : sent;
   const connection = replyConnection(c.env);
   let detail;
   try {
