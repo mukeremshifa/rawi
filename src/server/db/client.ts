@@ -16,7 +16,16 @@ export function socketDb(url: string, max = 2) {
   pool.on('error', () => {
     /* Request failures are reported without database details. */
   });
-  return { db: drizzle({ client: pool, schema }), close: () => pool.end() };
+  return {
+    db: drizzle({ client: pool, schema }),
+    close: () => pool.end(),
+    /** Open a connection now, so the first query does not wait for one. A failure shows on that query. */
+    warm: () =>
+      void pool.connect().then(
+        client => client.release(),
+        () => undefined,
+      ),
+  };
 }
 export type SocketDb = ReturnType<typeof socketDb>['db'];
 /** Reads use the request's own connection. The name stays so read-only code says so. */
