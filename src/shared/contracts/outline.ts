@@ -91,6 +91,13 @@ export interface OutlineView {
   } | null;
   /** Ready materials other than the syllabus. */
   readyMaterials: number;
+  /** Materials whose current version Rawi is still reading, oldest first, with the stage it has reached. */
+  reading: {
+    materialId: string;
+    title: string;
+    stage: 'structure' | 'embed' | 'digest' | 'figures' | 'repair' | 'done';
+    since: string;
+  }[];
   assessments: (PlannedAssessment & { source: Citation | null; edited: boolean })[];
 }
 
