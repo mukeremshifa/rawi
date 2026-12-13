@@ -52,7 +52,8 @@ export async function ensurePlanner(tx: Transaction, workspaceId: string) {
   return row!;
 }
 export async function bumpPlanner(tx: Transaction, workspaceId: string) {
-  await ensurePlanner(tx, workspaceId);
+  // Made on first use like `ensurePlanner`, without reading the row back, since only its revision changes.
+  await tx.insert(plannerState).values({ workspaceId, availability: NEW_PLANNER.availability }).onConflictDoNothing();
   await tx
     .update(plannerState)
     .set({ revision: sql`${plannerState.revision} + 1` })
