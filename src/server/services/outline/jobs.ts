@@ -400,6 +400,10 @@ async function prepare(db: SocketDb, job: Job): Promise<Prepared | null> {
           date: a.date && /^\d{4}-\d{2}-\d{2}$/.test(a.date) && !Number.isNaN(Date.parse(a.date)) ? a.date : null,
           weight: a.weight !== null && a.weight >= 0 && a.weight <= 100 ? a.weight : null,
           topicIds: [...new Set(a.topics.flatMap(i => position.get(i) ?? []))],
+          rubric: (a.rubric ?? [])
+            .map(r => housePunctuation(r).slice(0, 300))
+            .filter(Boolean)
+            .slice(0, 10),
           source: cite(a.blocks),
         }));
         const written = await applyAssessments(tx, scope, material.id, assessments);

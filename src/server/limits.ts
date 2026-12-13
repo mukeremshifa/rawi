@@ -20,6 +20,7 @@ const costly = [
   /^\/api\/v1\/(exams|sets)\/[^/]+\/runs$/,
   /^\/api\/v1\/runs\/[^/]+\/submit$/,
   /^\/api\/v1\/tutor\/[^/]+\/(ask|reply)$/,
+  /^\/api\/v1\/courses\/[^/]+\/essays\/[^/]+\/suggestion$/,
 ];
 export const isCostly = (method: string, path: string) => method === 'POST' && costly.some(p => p.test(path));
 

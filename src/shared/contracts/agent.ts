@@ -51,6 +51,7 @@ export const AGENT_TOOLS = [
   'send_reminder',
   'update_tutor_notes',
   'ask_student',
+  'plan_essay',
 ] as const;
 export type AgentTool = (typeof AGENT_TOOLS)[number];
 
@@ -64,6 +65,7 @@ export const TOOL_LABEL: Record<AgentTool, string> = {
   send_reminder: 'Sent a reminder',
   update_tutor_notes: 'Updated tutor notes',
   ask_student: 'Asked you a question',
+  plan_essay: 'Planned essay preparation',
 };
 
 /** A question the agent asked, with the replies the student can tap, and the one they chose. */

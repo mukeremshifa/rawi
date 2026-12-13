@@ -33,6 +33,8 @@ export interface PolicyCourse {
   goals: PolicyGoal[];
   /** Dated assessments still to come that have no goal yet. */
   ungoaled: { id: string; title: string; date: string }[];
+  /** Dated essays still to come, with or without a goal. */
+  essays: { id: string; title: string; date: string }[];
   topics: PolicyTopic[];
   plannedThisWeek: number;
   /** Planned sessions in the last week whose day passed without them being done. */
@@ -72,6 +74,7 @@ export interface Decision {
 const ACT_ORDER: AgentTool[] = [
   'close_goal',
   'set_goal',
+  'plan_essay',
   'plan_week',
   'update_tutor_notes',
   'schedule_check',
@@ -105,6 +108,8 @@ export function planningWeek(today: string, availability: Availability | undefin
 const GOAL_HORIZON = 120;
 /** How close a goal must be before Rawi writes questions for it ahead of time. */
 const PREPARE_WITHIN = 30;
+/** How close an essay must be before Rawi plans its outline, timed write and self-check. */
+export const ESSAY_WITHIN = 21;
 /** Countdown days that get a reminder. */
 const COUNTDOWN = [14, 7, 3, 1];
 /** Days after a right answer with language support before the unaided check. */
@@ -223,6 +228,21 @@ export function decide(input: PolicyInput): Decision[] {
       planFor = true;
     }
 
+    // An essay is prepared for in steps, not only with questions: an outline from the readings, a
+    // timed write and a self-check, placed in the student's study times before it is due.
+    if (input.hasAvailability)
+      for (const e of c.essays) {
+        const days = daysBetweenDates(today, e.date);
+        if (days < 1 || days > ESSAY_WITHIN) continue;
+        add({
+          tool: 'plan_essay',
+          courseId: c.courseId,
+          key: `essay:${e.id}`,
+          reason: `${e.title} in ${c.name} is an essay ${inDays(days)}, so Rawi planned an outline from your readings, a timed write and a self-check before it.`,
+          input: { assessmentId: e.id, title: e.title, date: e.date },
+        });
+      }
+
     if (c.missed.length)
       wantsPlan.push(`${plural(c.missed.length, 'planned session')} in ${c.name} passed without being done`);
 
@@ -316,6 +336,7 @@ export function codeSummary(decisions: { tool: AgentTool; status: string }[]) {
     send_reminder: n => `sent ${plural(n, 'reminder')}`,
     update_tutor_notes: () => 'updated the tutor notes',
     ask_student: n => `asked you ${plural(n, 'question')}`,
+    plan_essay: n => `planned the preparation for ${plural(n, 'essay')}`,
   };
   return `Rawi ${joinWords([...counts].map(([tool, n]) => words[tool](n)))}.`;
 }

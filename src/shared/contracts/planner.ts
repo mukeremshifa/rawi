@@ -55,6 +55,7 @@ export const assessmentInput = z.strictObject({
   topicIds: z.array(uuid).max(200),
   weightPercent: z.number().min(0).max(100).optional(),
   notes: z.string().max(4000).optional(),
+  rubric: z.array(z.string().trim().min(1).max(300)).max(10).optional(),
 });
 export const sessionInput = z.strictObject({
   courseId: uuid,
@@ -62,7 +63,7 @@ export const sessionInput = z.strictObject({
   startMinutes: z.number().int().min(0).max(1439),
   durationMinutes: z.number().int().min(5).max(1440),
   title: z.string().trim().min(1).max(200),
-  activity: z.enum(['tutor', 'read', 'practice', 'flashcards', 'exam', 'review', 'other']),
+  activity: z.enum(['tutor', 'read', 'practice', 'flashcards', 'exam', 'review', 'essay', 'other']),
   topicIds: z.array(uuid).max(200),
   assessmentId: uuid.optional(),
   status: z.enum(['planned', 'skipped']).default('planned'),

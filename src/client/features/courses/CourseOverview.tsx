@@ -335,7 +335,10 @@ export function CourseOverview() {
               <ul className="flex flex-col gap-1">
                 {upcoming.map(a => (
                   <li key={a.id} className="flex items-baseline justify-between gap-snug">
-                    <Link to="/planner" className="min-w-0 truncate text-base hover:underline">
+                    <Link
+                      to={a.type === 'essay' ? `/course/${id}/essays/${a.id}` : '/planner'}
+                      className="min-w-0 truncate text-base hover:underline"
+                    >
                       {a.title}
                     </Link>
                     <DueLabel date={a.date} />

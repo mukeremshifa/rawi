@@ -62,15 +62,25 @@ type SessionDraft = {
   assessmentId?: string;
   locked: boolean;
   status: PlannedSession['status'];
+  /** What the session opens. Kept on the server when the session is edited. */
+  link?: PlannedSession['link'];
 };
 type AssessmentDraft = Omit<PlannedAssessment, 'id' | 'createdAt'> & { id: string | null };
 const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 const HOUR_MIN = 44;
 /** Reading one topic opens its page. Other sessions open their tool, which records the session. */
-const activityTarget = (s: { courseId: string; activity: SessionActivity; id: string; topicIds?: string[] }) =>
-  s.activity === 'read' && s.topicIds?.length === 1
-    ? `/course/${s.courseId}/topics/${s.topicIds[0]}`
-    : `/course/${s.courseId}/${s.activity === 'exam' ? 'exams' : s.activity === 'read' ? 'materials' : s.activity === 'tutor' ? 'tutor' : 'practice'}?plannedSessionId=${s.id}`;
+const activityTarget = (s: {
+  courseId: string;
+  activity: SessionActivity;
+  id: string;
+  topicIds?: string[];
+  link?: PlannedSession['link'];
+}) =>
+  s.link?.kind === 'essay'
+    ? `/course/${s.courseId}/essays/${s.link.assessmentId}?step=${s.link.step}&plannedSessionId=${s.id}`
+    : s.activity === 'read' && s.topicIds?.length === 1
+      ? `/course/${s.courseId}/topics/${s.topicIds[0]}`
+      : `/course/${s.courseId}/${s.activity === 'exam' ? 'exams' : s.activity === 'read' ? 'materials' : s.activity === 'tutor' ? 'tutor' : 'practice'}?plannedSessionId=${s.id}`;
 const dayLabel = (iso: string, opts: Intl.DateTimeFormatOptions) =>
   new Date(`${iso}T12:00:00`).toLocaleDateString(undefined, opts);
 const invalidate = [keys.planner, keys.progress, keys.notifications];
@@ -436,6 +446,15 @@ export function Planner({ onPreferences }: { onPreferences: (value: Preferences)
                     </span>
                     {a.date && <DueLabel date={a.date} />}
                   </button>
+                  {a.type === 'essay' && (
+                    <Link
+                      className="text-muted-foreground text-sm hover:underline"
+                      to={`/course/${a.courseId}/essays/${a.id}`}
+                      aria-label={`Prepare ${a.title}`}
+                    >
+                      Prepare
+                    </Link>
+                  )}
                   {a.source && (
                     <Link
                       className="text-muted-foreground text-sm hover:underline"
@@ -475,6 +494,7 @@ const draftOf = (s: PlannedSession): SessionDraft => ({
   assessmentId: s.assessmentId,
   locked: s.locked ?? true,
   status: s.status,
+  ...(s.link ? { link: s.link } : {}),
 });
 
 /** Seven columns of time. Availability is a quiet band, sessions sit on top. */
@@ -746,7 +766,7 @@ function SessionSheet({
   const editable = s.status !== 'completed';
   const submit = (status: 'planned' | 'skipped' = 'planned') => {
     const id = s.id ?? crypto.randomUUID();
-    const { id: _id, status: _status, ...fields } = s;
+    const { id: _id, status: _status, link: _link, ...fields } = s;
     save.run(
       {
         path: '/v1/planner/sessions',

@@ -324,6 +324,8 @@ export async function saveAssessment(
     if (prior && (prior.workspaceId !== workspaceId || prior.courseId !== courseId)) throw notFound();
     const content = {
       ...input.assessment,
+      // The syllabus's marking criteria stay when an edit does not send them.
+      rubric: input.assessment.rubric ?? prior?.content.rubric,
       id: input.id,
       courseId,
       createdAt: prior?.content.createdAt ?? new Date().toISOString(),

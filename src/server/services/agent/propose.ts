@@ -17,12 +17,12 @@ import type { AssessmentType } from '../../../shared/domain/types';
  * the run's list. Code acts on the accepted steps after the loop, with the rules' steps, so a
  * model that fails or proposes nothing leaves the rules' plan as it was.
  *
- * To add an action, such as the essay plan in X4: add its name to `AGENT_TOOLS`, write its executor
- * in `tools.ts`, and add a proposal tool to `PROPOSALS` below that turns checked input into a
- * `Decision` with a key.
+ * To add an action: add its name to `AGENT_TOOLS`, write its executor in `tools.ts`, add a proposal
+ * tool to `PROPOSALS` below that turns checked input into a `Decision` with a key, and place it in
+ * `ACT_ORDER`. The essay plan (`plan_essay`) went in this way.
  */
 
-export const PROPOSE_PROMPT_VERSION = 'agent-propose-v1';
+export const PROPOSE_PROMPT_VERSION = 'agent-propose-v2';
 
 /** What the model is shown, from the run's observation. */
 export interface Situation {
@@ -62,7 +62,10 @@ const MAX_PREPARE = 3;
 interface Refs {
   course: Map<string, Situation['courses'][number]>;
   goal: Map<string, { courseId: string; id: string; title: string; date: string | null }>;
-  assessment: Map<string, { courseId: string; id: string; title: string; date: string; goaled: boolean }>;
+  assessment: Map<
+    string,
+    { courseId: string; id: string; title: string; type: AssessmentType; date: string; goaled: boolean }
+  >;
   topic: Map<string, { courseId: string; id: string; title: string; level: string; due: number }>;
 }
 
@@ -85,6 +88,7 @@ export function refsOf(s: Situation): Refs {
         courseId: c.courseId,
         id: a.id,
         title: a.title,
+        type: a.type,
         date: a.date,
         goaled: !c.ungoaled.some(u => u.id === a.id),
       });
@@ -395,6 +399,33 @@ const PROPOSALS: Tool<ProposeInput>[] = [
     },
   }),
   tool({
+    name: 'plan_essay',
+    description:
+      "Plan an essay's preparation in the student's study times before it is due: an outline from the readings, then a timed write, then a rubric self-check. Steps already done or still planned are left as they are, so this also replans steps that were missed. Once an essay a week.",
+    input: z.object({ assessment: z.string().describe('An essay assessment reference, such as a1'), reason }),
+    run: async ({ assessment, reason }, use: ToolUse<ProposeInput>) => {
+      const s = use.input.situation;
+      const a = find(use.input.refs.assessment, assessment, 'assessment', 'a1')!;
+      if (a.type !== 'essay') throw new ToolError('That assessment is not an essay.');
+      if (!s.hasAvailability)
+        throw new ToolError('No study times are set, so nothing can be planned. Rawi already asks for them.');
+      if (daysBetweenDates(s.today, a.date) < 1)
+        throw new ToolError('That essay is due today, so there is no time left to plan.');
+      if (s.plan.some(p => p.tool === 'plan_essay' && p.input.assessmentId === a.id))
+        throw new ToolError('The rules plan already plans this essay, so it will run. Propose something else.');
+      return accept(
+        use,
+        {
+          tool: 'plan_essay',
+          courseId: a.courseId,
+          key: `essay:${a.id}:${s.weekStart}`,
+          input: { assessmentId: a.id, title: a.title, date: a.date },
+        },
+        reason,
+      );
+    },
+  }),
+  tool({
     name: 'ask_student',
     description:
       'Ask the student one short question with two to four replies to tap, shown with their reminders. Ask only what changes what Rawi does next, such as which essay question they chose. Rawi reads the reply on its next run. One question a course a week.',
@@ -441,7 +472,7 @@ const proposeTask: Task<ProposeInput, string> = {
     system: [
       'You are Rawi, a study agent for one university student. Rules in code handle the basics: they set goals, plan the week in the study times the student gave, write questions for an assessment as a whole, and send countdown reminders. Their steps are in the rules plan or in what was done in the last week, and they run whatever you do.',
       `Your job is what the rules cannot do: shape the preparation for each assessment in the next ${CONSULT_WITHIN} days to its kind, nearest first.`,
-      'An essay or a presentation asks the student to understand and argue, not only to answer quiz questions. Good steps for one: questions on each topic it covers that is not secure yet, one topic per prepare_questions call. A line in the tutor notes saying what the assessment is, when it is due and which topics it covers, so the tutor helps the student build an argument. A question to the student whose reply changes what Rawi does next, such as which essay question they chose or how far along their draft is. A check on the weakest topic a day or two before it is due.',
+      'An essay or a presentation asks the student to understand and argue, not only to answer quiz questions. For an essay, its outline, timed write and self-check are the main preparation: plan_essay places them, and it replans missed ones when sessions passed without being done. Other good steps for one: questions on each topic it covers that is not secure yet, one topic per prepare_questions call. A line in the tutor notes saying what the assessment is, when it is due and which topics it covers, so the tutor helps the student build an argument. A question to the student whose reply changes what Rawi does next, such as which essay question they chose or how far along their draft is. A check on the weakest topic a day or two before it is due.',
       'For an exam or a quiz, aim questions at the shaky and unchecked topics it covers, and schedule a check before it.',
       "Do not repeat a step in the rules plan or in the last week. Use the student's replies to Rawi's questions. Use only the references in the document.",
       'Call every tool you need in one turn. If a tool refuses, fix the call or drop it. If each assessment is already prepared for in these ways, call no tool. Then reply with the one word Done.',

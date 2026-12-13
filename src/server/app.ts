@@ -23,6 +23,7 @@ import { supportRoutes } from './routes/support';
 import { aiRoutes } from './routes/ai';
 import { agentRoutes } from './routes/agent';
 import { languageRoutes } from './routes/language';
+import { essaysRoutes } from './routes/essays';
 import { refuseArchived } from './archived';
 
 export const api = new Hono<BackendContext>();
@@ -164,6 +165,7 @@ app.route('/', supportRoutes);
 app.route('/', aiRoutes);
 app.route('/', agentRoutes);
 app.route('/', languageRoutes);
+app.route('/', essaysRoutes);
 configured.route('/v1', app);
 api.route('/', configured);
 api.notFound(() => {

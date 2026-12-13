@@ -11,6 +11,7 @@ import { makeGoal, setGoalStatus } from './goals';
 import { buildGlossary } from '../language/glossary';
 import { FIRST_LANGUAGES } from '../../../shared/contracts/language';
 import { NO_CONTENT_REASON } from '../../../shared/domain/capabilities';
+import { planEssay } from '../essays';
 
 /**
  * The agent's tools: thin wrappers over services that already hold the rules. A tool acts only in
@@ -25,6 +26,8 @@ export interface Outcome {
 const done = (outcome: string): Outcome => ({ status: 'done', outcome });
 const skipped = (outcome: string): Outcome => ({ status: 'skipped', outcome });
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+const joinWords = (list: string[]) =>
+  list.length < 2 ? (list[0] ?? '') : `${list.slice(0, -1).join(', ')} and ${list.at(-1)}`;
 
 type Tool = (
   env: BackendBindings,
@@ -104,6 +107,18 @@ const tools: Record<Decision['tool'], Tool> = {
   },
   async send_reminder() {
     return done('Shown in your reminders.');
+  },
+  async plan_essay(_env, db, workspaceId, _ids, d) {
+    const { assessmentId } = d.input as { assessmentId: string };
+    const plan = await planEssay(db, workspaceId, d.courseId!, assessmentId);
+    if (!plan.placed.length)
+      return skipped(
+        plan.reason ||
+          `No free study time was left before it is due for ${joinWords(plan.left)}. Add study times in the planner.`,
+      );
+    return done(
+      `Planned ${joinWords(plan.placed)}.${plan.left.length ? ` No free study time was left for ${joinWords(plan.left)}.` : ''}`,
+    );
   },
   async ask_student() {
     return done('Shown in your reminders with replies to tap. Rawi reads your reply on its next run.');

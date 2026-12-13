@@ -9,6 +9,8 @@ import {
   outlineChanges,
   outlineJobs,
   plannedSessions,
+  essayOutlines,
+  essayDrafts,
   prerequisites,
   bankItems,
   topics,
@@ -400,6 +402,8 @@ export interface ProposedAssessment {
   date: string | null;
   weight: number | null;
   topicIds: string[];
+  /** Marking criteria the syllabus states, one line each. */
+  rubric?: string[];
   source: Citation;
 }
 /**
@@ -434,6 +438,7 @@ export async function applyAssessments(
       date: p.date,
       topicIds: p.topicIds,
       ...(p.weight === null ? {} : { weightPercent: p.weight }),
+      rubric: p.rubric?.length ? p.rubric : undefined,
       createdAt: existing?.content.createdAt ?? new Date().toISOString(),
     };
     if (existing)
@@ -458,7 +463,34 @@ export async function applyAssessments(
           ),
         ),
       );
-    const free = stale.filter(r => !used.some(u => u.id === r.id));
+    // Essay work the student did for one also keeps it.
+    const essayWork = await tx
+      .select({ id: essayOutlines.assessmentId })
+      .from(essayOutlines)
+      .where(
+        and(
+          eq(essayOutlines.workspaceId, scope.workspaceId),
+          inArray(
+            essayOutlines.assessmentId,
+            stale.map(r => r.id),
+          ),
+        ),
+      )
+      .union(
+        tx
+          .select({ id: essayDrafts.assessmentId })
+          .from(essayDrafts)
+          .where(
+            and(
+              eq(essayDrafts.workspaceId, scope.workspaceId),
+              inArray(
+                essayDrafts.assessmentId,
+                stale.map(r => r.id),
+              ),
+            ),
+          ),
+      );
+    const free = stale.filter(r => !used.some(u => u.id === r.id) && !essayWork.some(u => u.id === r.id));
     if (free.length)
       await tx.delete(assessments).where(
         inArray(
