@@ -63,11 +63,21 @@ const tools: Record<Decision['tool'], Tool> = {
     );
   },
   async prepare_questions(env, db, workspaceId, ids, d) {
-    const input = d.input as { scopeId?: string; assessmentId?: string };
-    // An assessment that became a goal earlier in this run is reached through its own scope.
+    const input = d.input as { scopeId?: string; assessmentId?: string; topicId?: string };
+    // An assessment that became a goal earlier in this run is reached through its own scope, and a
+    // topic the model picked through the topic's.
     const scopeId =
       input.scopeId ??
-      (await ensureScope(db, workspaceId, d.courseId!, { kind: 'assessment', assessmentId: input.assessmentId! })).id;
+      (
+        await ensureScope(
+          db,
+          workspaceId,
+          d.courseId!,
+          input.topicId
+            ? { kind: 'topic', topicId: input.topicId }
+            : { kind: 'assessment', assessmentId: input.assessmentId! },
+        )
+      ).id;
     const written = await topUp(env, db, workspaceId, d.courseId!, scopeId, ['multiple-choice', ...MODEL_FORMATS], {
       operationId: ids.actionId,
     });
@@ -94,6 +104,9 @@ const tools: Record<Decision['tool'], Tool> = {
   },
   async send_reminder() {
     return done('Shown in your reminders.');
+  },
+  async ask_student() {
+    return done('Shown in your reminders with replies to tap. Rawi reads your reply on its next run.');
   },
   async update_tutor_notes(_env, db, workspaceId, _ids, d) {
     const { line } = d.input as { line: string };

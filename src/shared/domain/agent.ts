@@ -61,6 +61,33 @@ export interface Decision {
   /** Shown among the student's reminders. */
   notify?: boolean;
   remindOn?: string;
+  /** Code's rules, unless a model proposed it and code accepted it. */
+  decidedBy?: 'code' | 'model';
+}
+
+/**
+ * The order a run acts in, whoever decided: goals first, so a goal set in the run can be prepared
+ * for, then the week's plan, then what is quick, and questions last, since writing them takes longest.
+ */
+const ACT_ORDER: AgentTool[] = [
+  'close_goal',
+  'set_goal',
+  'plan_week',
+  'update_tutor_notes',
+  'schedule_check',
+  'send_reminder',
+  'ask_student',
+  'prepare_glossary',
+  'prepare_questions',
+];
+/** Code's plan and the model's accepted steps as one list, in acting order. A key appears once. */
+export function merge(code: Decision[], model: Decision[]) {
+  const keys = new Set(code.map(d => d.key));
+  const all = [...code, ...model.filter(d => !keys.has(d.key))];
+  return all
+    .map((d, i) => ({ d, i }))
+    .sort((a, b) => ACT_ORDER.indexOf(a.d.tool) - ACT_ORDER.indexOf(b.d.tool) || a.i - b.i)
+    .map(x => x.d);
 }
 
 /**
@@ -285,9 +312,10 @@ export function codeSummary(decisions: { tool: AgentTool; status: string }[]) {
     plan_week: () => 'planned the week',
     prepare_questions: n => `prepared questions for ${plural(n, 'goal')}`,
     prepare_glossary: n => `prepared ${plural(n, 'glossary', 'glossaries')}`,
-    schedule_check: n => `scheduled ${plural(n, 'check')} without support`,
+    schedule_check: n => `scheduled ${plural(n, 'check')}`,
     send_reminder: n => `sent ${plural(n, 'reminder')}`,
     update_tutor_notes: () => 'updated the tutor notes',
+    ask_student: n => `asked you ${plural(n, 'question')}`,
   };
   return `Rawi ${joinWords([...counts].map(([tool, n]) => words[tool](n)))}.`;
 }

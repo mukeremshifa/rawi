@@ -14,28 +14,39 @@ import {
   studyGoals,
   topics,
 } from '../../db/schema';
-import { ApiError } from '../../errors';
+import { ApiError, notFound } from '../../errors';
 import { budget, run } from '../../ai/engine';
 import { addDays, daysBetweenDates, localISO } from '../../../shared/domain/planner';
 import {
   codeSummary,
   decide,
   inDays,
+  merge,
   planningWeek,
   type Decision,
   type PolicyCourse,
 } from '../../../shared/domain/agent';
-import type { AgentAction, AgentObservation, AgentRun, AgentTrigger, AgentView } from '../../../shared/contracts/agent';
+import type {
+  AgentAction,
+  AgentAsk,
+  AgentObservation,
+  AgentRun,
+  AgentTrigger,
+  AgentView,
+} from '../../../shared/contracts/agent';
 import { topicMastery } from '../questions/results';
 import { listGoals } from './goals';
 import { summaryTask } from './tasks';
 import { act, type Outcome } from './tools';
 import { languageSignals } from './signals';
+import { fingerprintOf, propose, worthAsking, type Situation } from './propose';
 
 /**
- * The study agent's loop: observe the workspace, decide in code, act through tools, and record
- * every action with its reason, outcome and cost. One run per workspace at a time, under a lease.
- * A model writes only the run's note to the student, and only after code has acted.
+ * The study agent's loop: observe the workspace, decide in code, ask a model for further steps
+ * when something is coming up, act through tools, and record every action with its reason, outcome
+ * and cost. One run per workspace at a time, under a lease. The rules' plan always runs, so a model
+ * that fails or proposes nothing leaves the run as the rules made it. A model also writes the
+ * run's note to the student, after code has acted.
  */
 
 /** How long a run may hold the workspace before another may start. */
@@ -48,16 +59,26 @@ const SWEEP = 10;
 const CHECK_DAYS = 30;
 /** How long a decision's key keeps it from being acted on again. */
 const MEMORY_DAYS = 45;
+/** Days of steps and of replies to questions the model is shown. */
+const RECENT_DAYS = 7;
+const ANSWER_DAYS = 14;
+/** How long the model is not asked again about a workspace where nothing changed. */
+const SAME_SITUATION_HOURS = 24;
 
 export interface Observed {
   observation: AgentObservation;
   decisions: Decision[];
   courseNames: Map<string, string>;
+  /** What the model is shown. */
+  situation: Situation;
 }
 
 export async function observe(db: SocketDb | ReadDb, workspaceId: string, now = new Date()): Promise<Observed> {
   const [[prefs], [planner]] = await Promise.all([
-    db.select({ timezone: preferences.timezone }).from(preferences).where(eq(preferences.workspaceId, workspaceId)),
+    db
+      .select({ timezone: preferences.timezone, values: preferences.values })
+      .from(preferences)
+      .where(eq(preferences.workspaceId, workspaceId)),
     db
       .select({ availability: plannerState.availability })
       .from(plannerState)
@@ -103,7 +124,15 @@ export async function observe(db: SocketDb | ReadDb, workspaceId: string, now = 
         ),
       ),
     db
-      .select({ key: agentActions.key })
+      .select({
+        key: agentActions.key,
+        tool: agentActions.tool,
+        reason: agentActions.reason,
+        status: agentActions.status,
+        input: agentActions.input,
+        courseId: agentActions.courseId,
+        at: agentActions.at,
+      })
       .from(agentActions)
       .where(
         and(
@@ -146,13 +175,45 @@ export async function observe(db: SocketDb | ReadDb, workspaceId: string, now = 
     };
   });
   const hasAvailability = !!planner?.availability.windows.length;
-  const decisions = decide({
+  const done = new Set(doneRows.map(r => r.key));
+  const decisions = decide({ today, weekStart: week, hasAvailability, courses: policyCourses, done });
+  const since = (days: number) => now.getTime() - days * 86_400_000;
+  const situation: Situation = {
     today,
     weekStart: week,
     hasAvailability,
-    courses: policyCourses,
-    done: new Set(doneRows.map(r => r.key)),
-  });
+    firstLanguage: !!prefs?.values.firstLanguage && prefs.values.firstLanguage !== 'none',
+    courses: policyCourses.map(c => ({
+      ...c,
+      assessments: dated
+        .filter(a => a.courseId === c.courseId && a.date)
+        .sort((a, b) => a.date!.localeCompare(b.date!))
+        .map(a => ({
+          id: a.id,
+          title: a.content.title,
+          type: a.content.type,
+          date: a.date!,
+          topicIds: a.content.topicIds ?? [],
+          weightPercent: a.content.weightPercent,
+        })),
+      goalAssessment: new Map(
+        goals.flatMap(g => (g.courseId === c.courseId && g.assessmentId ? [[g.id, g.assessmentId] as const] : [])),
+      ),
+    })),
+    plan: decisions,
+    done,
+    recent: doneRows
+      .filter(r => r.status === 'done' && r.at.getTime() >= since(RECENT_DAYS))
+      .sort((a, b) => a.at.getTime() - b.at.getTime())
+      .slice(-30)
+      .map(r => ({ tool: r.tool, reason: r.reason, on: localISO(r.at, timezone) })),
+    answers: doneRows.flatMap(r => {
+      const ask = r.tool === 'ask_student' ? (r.input as AgentAsk) : null;
+      return ask?.answer && r.at.getTime() >= since(ANSWER_DAYS)
+        ? [{ courseId: r.courseId, question: ask.question, answer: ask.answer }]
+        : [];
+    }),
+  };
   const observation: AgentObservation = {
     hasAvailability,
     courses: policyCourses.map(c => {
@@ -172,7 +233,7 @@ export async function observe(db: SocketDb | ReadDb, workspaceId: string, now = 
       };
     }),
   };
-  return { observation, decisions, courseNames: new Map(courseRows.map(c => [c.id, c.name])) };
+  return { observation, decisions, courseNames: new Map(courseRows.map(c => [c.id, c.name])), situation };
 }
 
 /** Take the workspace's lease for a new run, or null when one is running or the last was too recent. */
@@ -218,7 +279,36 @@ export async function runAgentWith(env: BackendBindings, db: SocketDb, workspace
   const runId = await begin(db, workspaceId, trigger);
   if (!runId) return null;
   try {
-    const { observation, decisions, courseNames } = await observe(db, workspaceId);
+    const { observation, decisions: rules, courseNames, situation } = await observe(db, workspaceId);
+    // The model is asked when something is coming up and the situation changed since it last looked.
+    let decisions = rules;
+    if (worthAsking(situation)) {
+      const fingerprint = await fingerprintOf(situation);
+      const [seen] = await db
+        .select({ id: agentRuns.id })
+        .from(agentRuns)
+        .where(
+          and(
+            eq(agentRuns.workspaceId, workspaceId),
+            sql`${agentRuns.observation}->'model'->>'fingerprint' = ${fingerprint}`,
+            sql`${agentRuns.observation}->'model'->>'fallback' = 'false'`,
+            gte(agentRuns.startedAt, new Date(Date.now() - SAME_SITUATION_HOURS * 3_600_000)),
+          ),
+        )
+        .limit(1);
+      if (!seen) {
+        const operationId = crypto.randomUUID();
+        const proposal = await propose(env, db, workspaceId, runId, operationId, situation);
+        decisions = merge(rules, proposal.accepted);
+        observation.model = {
+          proposed: proposal.proposed,
+          accepted: proposal.accepted.length,
+          costMicros: await costOf(db, [operationId]),
+          fallback: proposal.fallback,
+          fingerprint,
+        };
+      }
+    }
     await db.update(agentRuns).set({ observation }).where(eq(agentRuns.id, runId));
     const taken: { tool: Decision['tool']; status: Outcome['status']; reason: string; outcome: string }[] = [];
     let ordinal = 0;
@@ -242,7 +332,7 @@ export async function runAgentWith(env: BackendBindings, db: SocketDb, workspace
         ordinal: ordinal++,
         tool: d.tool,
         key: d.key,
-        decidedBy: 'code',
+        decidedBy: d.decidedBy ?? 'code',
         reason: d.reason,
         input: d.input,
         outcome: result.outcome,
@@ -369,6 +459,7 @@ export async function agentView(db: ReadDb | SocketDb, workspaceId: string, limi
         notify: a.notify,
         costMicros: a.costMicros,
         at: a.at.toISOString(),
+        ...(a.tool === 'ask_student' && { ask: askOf(a.input) }),
       })),
   }));
   const runCost = await (async () => {
@@ -418,7 +509,38 @@ export async function agentView(db: ReadDb | SocketDb, workspaceId: string, limi
   };
 }
 
-/** Reminders the agent sent, for the reminders list: from their day, for three days. */
+/** A question the agent asked, as stored in its action's input. */
+const askOf = (input: unknown): AgentAsk => {
+  const i = (input ?? {}) as Partial<AgentAsk>;
+  return { question: i.question ?? '', replies: i.replies ?? [], answer: i.answer ?? null };
+};
+
+/**
+ * The student's reply to a question the agent asked. It is kept on the question's action, the
+ * question leaves the reminders, and the next run reads the reply. A second reply replaces the first.
+ */
+export async function answerAsk(db: SocketDb, workspaceId: string, actionId: string, reply: string) {
+  const [row] = await db
+    .select({ input: agentActions.input })
+    .from(agentActions)
+    .where(
+      and(
+        eq(agentActions.workspaceId, workspaceId),
+        eq(agentActions.id, actionId),
+        eq(agentActions.tool, 'ask_student'),
+        eq(agentActions.status, 'done'),
+      ),
+    );
+  if (!row) throw notFound();
+  const ask = askOf(row.input);
+  if (!ask.replies.includes(reply)) throw new ApiError(400, 'invalid_reply', 'Choose one of the replies shown.');
+  await db
+    .update(agentActions)
+    .set({ input: { ...(row.input as object), answer: reply } })
+    .where(and(eq(agentActions.workspaceId, workspaceId), eq(agentActions.id, actionId)));
+  return { ...ask, answer: reply };
+}
+
 /**
  * What the agent asked to be reminded of, from two days ago to today. The read takes a day either
  * side of that in UTC, so it needs no timezone and can share a round trip, and `agentRemindersFrom`
@@ -429,6 +551,7 @@ export function agentRemindersRead(db: ReadDb | SocketDb | Transaction, workspac
     .select({
       id: agentActions.id,
       courseId: agentActions.courseId,
+      tool: agentActions.tool,
       reason: agentActions.reason,
       input: agentActions.input,
       remindOn: agentActions.remindOn,
@@ -455,19 +578,24 @@ export function agentRemindersRead(db: ReadDb | SocketDb | Transaction, workspac
 }
 export function agentRemindersFrom(rows: Awaited<ReturnType<typeof agentRemindersRead>>, today: string) {
   const from = addDays(today, -2);
-  return rows
-    .filter(r => r.remindOn && r.remindOn >= from && r.remindOn <= today)
-    .filter(r => !r.countdown || (r.goal?.status === 'active' && !!r.goal.date && r.goal.date >= today))
-    .slice(0, 20)
-    .map(r => {
-      const input = (r.input ?? {}) as { title?: string; to?: string };
-      const goal = r.countdown && r.goal?.date ? r.goal : null;
-      return {
-        key: `agent:${r.id}`,
-        title: goal ? `${goal.title} ${inDays(daysBetweenDates(today, goal.date!))}` : (input.title ?? r.reason),
-        date: r.remindOn!,
-        category: 'From Rawi',
-        to: input.to ?? '/agent',
-      };
-    });
+  return (
+    rows
+      .filter(r => r.remindOn && r.remindOn >= from && r.remindOn <= today)
+      .filter(r => !r.countdown || (r.goal?.status === 'active' && !!r.goal.date && r.goal.date >= today))
+      // A question leaves the list once it has a reply.
+      .filter(r => r.tool !== 'ask_student' || !askOf(r.input).answer)
+      .slice(0, 20)
+      .map(r => {
+        const input = (r.input ?? {}) as { title?: string; to?: string };
+        const goal = r.countdown && r.goal?.date ? r.goal : null;
+        return {
+          key: `agent:${r.id}`,
+          title: goal ? `${goal.title} ${inDays(daysBetweenDates(today, goal.date!))}` : (input.title ?? r.reason),
+          date: r.remindOn!,
+          category: 'From Rawi',
+          to: input.to ?? '/agent',
+          ...(r.tool === 'ask_student' && { ask: { actionId: r.id, replies: askOf(r.input).replies } }),
+        };
+      })
+  );
 }

@@ -190,6 +190,12 @@ function RunItem({
         )
         .join('. ')}.`
     : '';
+  const m = run.observation?.model;
+  const model = !m
+    ? ''
+    : m.fallback
+      ? "The AI that proposes further steps was unavailable, so only Rawi's rules ran."
+      : `The AI proposed ${m.proposed} further ${m.proposed === 1 ? 'step' : 'steps'} and Rawi accepted ${m.accepted}${m.costMicros ? `, for ${usd(m.costMicros)}` : ''}.`;
   return (
     <li className={cn('relative flex gap-snug', quiet ? 'pb-base' : 'pb-gutter')}>
       {!last && <span aria-hidden className="bg-border absolute top-4 bottom-0 left-[5px] w-px" />}
@@ -230,12 +236,14 @@ function RunItem({
           </p>
         )}
         {looked && !quiet && <p className="text-muted-foreground text-sm">{looked}</p>}
+        {model && !quiet && <p className="text-muted-foreground text-sm">{model}</p>}
         {shown.length > 0 && (
           <ul className="bg-card divide-y rounded-lg border shadow-raised">
             {shown.map(a => (
               <li key={a.id} className="flex flex-col gap-1 px-base py-snug">
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="font-medium">{TOOL_LABEL[a.tool]}</span>
+                  {a.decidedBy === 'model' && <Badge variant="outline">Proposed by AI</Badge>}
                   {a.status !== 'done' && <Badge variant={STATUS[a.status].variant}>{STATUS[a.status].label}</Badge>}
                   {a.courseId && <span className="text-muted-foreground text-sm">{courseName(a.courseId)}</span>}
                   {a.costMicros > 0 && (
@@ -250,6 +258,13 @@ function RunItem({
                   <span className="text-muted-foreground">Result: </span>
                   {a.outcome}
                 </p>
+                {a.ask && (
+                  <p className="text-sm">
+                    <span className="text-muted-foreground">Question: </span>
+                    {a.ask.question} <span className="text-muted-foreground">Your reply: </span>
+                    {a.ask.answer ?? 'none yet'}
+                  </p>
+                )}
               </li>
             ))}
           </ul>

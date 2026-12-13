@@ -1,7 +1,9 @@
 import { Hono } from 'hono';
 import { uuid } from '../../shared/contracts/workspace';
-import { goalInput, goalPatch } from '../../shared/contracts/agent';
-import { agentView, runAgentWith } from '../services/agent/loop';
+import { askAnswer, goalInput, goalPatch } from '../../shared/contracts/agent';
+import { agentView, answerAsk, runAgentWith } from '../services/agent/loop';
+import { notifications } from '../services/support';
+import { later } from '../services/jobs';
 import { createGoal, patchGoal } from '../services/agent/goals';
 import { jsonInput, type BackendContext } from '../http';
 
@@ -36,3 +38,10 @@ agentRoutes.patch('/goals/:id', async c =>
     ),
   ),
 );
+/** A reply tapped on a question the agent asked. Rawi looks again after the response, with the reply. */
+agentRoutes.post('/agent/asks/:id', async c => {
+  const { reply } = await jsonInput(c, askAnswer);
+  await answerAsk(c.get('socket'), c.get('workspaceId'), uuid.parse(c.req.param('id')), reply);
+  later(c, { kind: 'agent', workspaceId: c.get('workspaceId'), trigger: 'student' });
+  return c.json(await notifications(c.get('socket'), c.get('workspaceId')));
+});

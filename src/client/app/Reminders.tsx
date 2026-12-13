@@ -9,7 +9,7 @@ import { Button } from '@/components/ui/button';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Hint } from '@/components/ui/tooltip';
 import { useApi, useSave } from '@/lib/data';
-import { keys } from '@/lib/query';
+import { keys, pathKey } from '@/lib/query';
 import { cn } from '@/lib/utils';
 
 // Reminders change slowly: every few minutes while the page is open, and when you come back to it.
@@ -58,6 +58,15 @@ export function ReminderList({
       },
     );
   };
+  const reply = (actionId: string, reply: string) =>
+    save.run<NotificationsView>(
+      { path: `/v1/agent/asks/${actionId}`, body: { operationId: crypto.randomUUID(), reply } },
+      {
+        id: `ask:${actionId}`,
+        onSuccess: value => data.setData(value),
+        invalidate: [keys.notifications, pathKey('/v1/agent')],
+      },
+    );
   if (!rows.length)
     return (
       <p className="text-muted-foreground px-1 py-2 text-base">
@@ -81,7 +90,7 @@ export function ReminderList({
             <li
               key={r.key}
               className={cn(
-                'group flex items-start gap-tight',
+                'group flex flex-wrap items-start gap-tight',
                 page ? 'py-snug' : 'hover:bg-hover rounded-md px-1 py-tight',
               )}
             >
@@ -91,7 +100,7 @@ export function ReminderList({
               />
               <Icon className="text-muted-foreground mt-0.5 size-4 shrink-0" aria-hidden />
               <Link to={r.to} onClick={onNavigate} className="min-w-0 flex-1">
-                <span className="block truncate text-base font-medium">{r.title}</span>
+                <span className={cn('block text-base font-medium', !r.ask && 'truncate')}>{r.title}</span>
                 <span className="text-muted-foreground flex gap-1.5 text-sm">
                   {REMINDER_CATEGORY[r.category] ?? r.category}
                   <span aria-hidden>·</span>
@@ -99,6 +108,25 @@ export function ReminderList({
                 </span>
                 {!r.status && <span className="sr-only">Unread</span>}
               </Link>
+              {r.ask && !dismissed && (
+                <span
+                  className="order-last flex basis-full flex-wrap gap-1 pl-7"
+                  role="group"
+                  aria-label={`Reply to ${r.title}`}
+                >
+                  {r.ask.replies.map(answer => (
+                    <Button
+                      key={answer}
+                      variant="secondary"
+                      size="sm"
+                      disabled={save.busy}
+                      onClick={() => reply(r.ask!.actionId, answer)}
+                    >
+                      {answer}
+                    </Button>
+                  ))}
+                </span>
+              )}
               <span
                 className={cn(
                   'flex shrink-0 items-center gap-0.5',
