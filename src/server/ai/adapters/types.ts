@@ -14,6 +14,12 @@ export interface ModelRequest {
   images?: { mime: string; data: Uint8Array }[];
   /** JSON Schema for structured output. Without it the reply is text. */
   schema?: Record<string, unknown>;
+  /** Tools the model may call. A request with tools gives no schema: a tool loop ends in text. */
+  tools?: ToolSpec[];
+  /** `none` keeps the tools in view but asks for the reply, on a loop's last step. */
+  toolChoice?: 'auto' | 'none';
+  /** The loop so far, after the prompt: each step that called tools, then what each tool returned. */
+  turns?: Turn[];
   maxOutput: number;
   temperature?: number;
   /** `long` asks for the one-hour lifetime where a route offers it. */
@@ -21,10 +27,27 @@ export interface ModelRequest {
   serviceTier: ServiceTier;
 }
 
+/** A tool as the model sees it: a name, what it does, and a JSON Schema for its input. */
+export interface ToolSpec {
+  name: string;
+  description: string;
+  parameters: Record<string, unknown>;
+}
+/** A call the model asked for. `arguments` is the JSON text it wrote. */
+export interface ToolCall {
+  id: string;
+  name: string;
+  arguments: string;
+}
+export type Turn =
+  { role: 'assistant'; text: string; calls: ToolCall[] } | { role: 'tool'; id: string; content: string };
+
 export interface ModelResult {
   text: string;
   /** Parsed structured output, when a schema was given and the reply parsed. */
   json?: unknown;
+  /** The calls the model asked for, on a request with tools. Their input is not checked yet. */
+  calls?: ToolCall[];
   usage: Usage;
   /** What the gateway charged, in micro-dollars, when it says. The engine prefers it to its own estimate. */
   costMicros?: number;

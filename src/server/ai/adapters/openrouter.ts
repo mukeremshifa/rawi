@@ -1,6 +1,14 @@
 import type { Route } from '../catalog';
 import { noUsage, type Usage } from '../types';
-import { ProviderError, refused, type Adapter, type ModelRequest, type ModelResult } from './types';
+import {
+  ProviderError,
+  refused,
+  type Adapter,
+  type ModelRequest,
+  type ModelResult,
+  type ToolCall,
+  type Turn,
+} from './types';
 
 /**
  * Every model through OpenRouter's OpenAI-compatible API. Each request is pinned to the route's
@@ -13,7 +21,12 @@ const BASE = 'https://openrouter.ai/api/v1';
 type Part =
   | { type: 'text'; text: string; cache_control?: { type: 'ephemeral'; ttl?: '1h' } }
   | { type: 'image_url'; image_url: { url: string } };
-type Message = { role: 'system' | 'user' | 'assistant'; content: string | Part[] };
+type OrCall = { id: string; type: 'function'; function: { name: string; arguments: string } };
+type Message =
+  | { role: 'system' | 'user' | 'assistant'; content: string | Part[] }
+  | { role: 'assistant'; content: string | null; tool_calls: OrCall[] }
+  | { role: 'tool'; tool_call_id: string; content: string };
+type CallDelta = { index?: number; id?: string; function?: { name?: string; arguments?: string } };
 type OrUsage = {
   prompt_tokens?: number;
   completion_tokens?: number;
@@ -24,9 +37,9 @@ type OrUsage = {
 type Choice = {
   message?: {
     content?: string | null;
-    tool_calls?: { function?: { name?: string; arguments?: string } }[];
+    tool_calls?: CallDelta[];
   };
-  delta?: { content?: string | null };
+  delta?: { content?: string | null; tool_calls?: CallDelta[] };
   finish_reason?: string | null;
 };
 type Chunk = { choices?: Choice[]; usage?: OrUsage; error?: { message?: string; code?: number | string } };
@@ -56,14 +69,41 @@ const TOOL = 'record_result';
 /** Tokens a reasoning route may spend thinking, on top of the task's own output cap. */
 const REASONING_ROOM = 2048;
 
+/** A tool loop's turns as chat messages. A step that only called tools has no text, and says so with null. */
+const turnMessage = (t: Turn): Message =>
+  t.role === 'tool'
+    ? { role: 'tool', tool_call_id: t.id, content: t.content }
+    : {
+        role: 'assistant',
+        content: t.text || null,
+        tool_calls: t.calls.map(c => ({
+          id: c.id,
+          type: 'function' as const,
+          function: { name: c.name, arguments: c.arguments || '{}' },
+        })),
+      };
+
+/** Calls as they arrive, whole or in pieces by index, gathered into one list. */
+function gather(calls: ToolCall[], deltas: CallDelta[] | undefined) {
+  for (const d of deltas ?? []) {
+    const c = (calls[d.index ?? calls.length] ??= { id: '', name: '', arguments: '' });
+    if (d.id) c.id = d.id;
+    if (d.function?.name) c.name = d.function.name;
+    if (d.function?.arguments) c.arguments += d.function.arguments;
+  }
+  return calls;
+}
+const named = (calls: ToolCall[]) => calls.filter(Boolean).map((c, i) => ({ ...c, id: c.id || `call_${i}` }));
+
 function body(route: Route, req: ModelRequest, stream: boolean) {
+  const tools = !!req.tools?.length;
   // The stable part goes first and, for models that cache explicitly, ends in a cache point.
   const cachePoint =
     route.cache === 'explicit' && req.cache !== 'none'
       ? { cache_control: { type: 'ephemeral' as const, ...(req.cache === 'long' ? { ttl: '1h' as const } : {}) } }
       : {};
   const instructions =
-    req.schema && route.structured === 'tool'
+    req.schema && !tools && route.structured === 'tool'
       ? `${req.system}\nReturn your answer only by calling the ${TOOL} tool.`
       : req.system;
   const system: Part[] = [
@@ -85,6 +125,7 @@ function body(route: Route, req: ModelRequest, stream: boolean) {
           ]
         : req.prompt,
     },
+    ...(req.turns ?? []).map(turnMessage),
   ];
   return {
     model: route.model,
@@ -113,13 +154,24 @@ function body(route: Route, req: ModelRequest, stream: boolean) {
             },
           }
         : {}),
+    // A tool loop, which the engine never combines with a schema. On its last step the tools stay in
+    // view with a choice of none, so the calls already made still read as calls.
+    ...(tools
+      ? {
+          tools: req.tools!.map(t => ({
+            type: 'function',
+            function: { name: t.name, description: t.description, parameters: t.parameters },
+          })),
+          tool_choice: req.toolChoice ?? 'auto',
+        }
+      : {}),
     provider: {
       only: route.providers,
       order: route.providers,
       zdr: true,
       data_collection: 'deny',
-      // A provider that cannot honour the schema is skipped rather than asked to guess.
-      require_parameters: !!req.schema,
+      // A provider that cannot honour the schema or the tools is skipped rather than asked to guess.
+      require_parameters: !!req.schema || tools,
     },
     usage: { include: true },
     ...(stream ? { stream: true } : {}),
@@ -178,11 +230,23 @@ export function openRouterAdapter(apiKey: string): Adapter {
       const j = (await (await send('/chat/completions', body(route, req, false), signal)).json()) as Chunk;
       if (j.error) throw new ProviderError(`openrouter_error: ${String(j.error.message).slice(0, 200)}`, false);
       const message = j.choices?.[0]?.message;
-      const args = message?.tool_calls?.find(c => c.function?.name === TOOL)?.function?.arguments;
+      const tools = !!req.tools?.length;
+      const args = tools ? undefined : message?.tool_calls?.find(c => c.function?.name === TOOL)?.function?.arguments;
       const text = args ?? message?.content ?? '';
       return {
         text,
-        ...(req.schema ? { json: parseJson(text) } : {}),
+        ...(req.schema && !tools ? { json: parseJson(text) } : {}),
+        ...(tools
+          ? {
+              calls: named(
+                (message?.tool_calls ?? []).map(c => ({
+                  id: c.id ?? '',
+                  name: c.function?.name ?? '',
+                  arguments: c.function?.arguments ?? '',
+                })),
+              ),
+            }
+          : {}),
         usage: usageOf(j.usage),
         costMicros: microsOf(j.usage),
         stop: stopOf(j.choices?.[0]?.finish_reason),
@@ -199,6 +263,7 @@ export function openRouterAdapter(apiKey: string): Adapter {
         ttft: number | null = null,
         usage: OrUsage | undefined,
         stop: ModelResult['stop'] = 'other';
+      const calls: ToolCall[] = [];
       try {
         for (;;) {
           const { done, value } = await reader.read();
@@ -219,6 +284,7 @@ export function openRouterAdapter(apiKey: string): Adapter {
               text += delta;
               yield delta;
             }
+            if (req.tools?.length) gather(calls, chunk.choices?.[0]?.delta?.tool_calls);
             if (chunk.usage) usage = chunk.usage;
             const reason = chunk.choices?.[0]?.finish_reason;
             if (reason) stop = stopOf(reason);
@@ -232,6 +298,7 @@ export function openRouterAdapter(apiKey: string): Adapter {
       }
       return {
         text,
+        ...(req.tools?.length ? { calls: named(calls) } : {}),
         usage: usageOf(usage),
         costMicros: microsOf(usage),
         stop,

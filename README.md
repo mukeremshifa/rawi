@@ -344,6 +344,15 @@ Every provider call is a row in `ai_calls`, reserved from list prices before
 sending and settled from the cost OpenRouter reports. An uncertain outcome stays charged and is never
 retried automatically.
 
+A task may give the model tools (`ai/tools.ts`). The model then calls tools
+from the task's allowlist over several steps until it replies, within the
+task's step cap and token budget, and on the last step it may only reply. Each
+step is its own `ai_calls` row with its `step` number. A tool's input is
+checked with zod before it runs, and a failed check or a refusal goes back to
+the model as the tool's result. In a streamed reply, a step that may still
+call tools holds its text until it passes 500 characters, since models
+announce a call in a sentence first. No feature gives the model tools yet.
+
 ## Development seed and measurement
 
 Fictional fixtures live in `dev/fixtures`. Seed an existing development
@@ -371,6 +380,13 @@ removes the tutor sessions it creates. A full run costs a few cents.
 `--chat ROUTE` serves tutor replies from one catalog route for that run, and
 `--dump FILE` writes each reply to a file, so routes can be compared on the
 same cases and read side by side.
+
+```sh
+npx tsx dev/tools.ts --email you@example.com
+```
+
+`tools.ts` runs a two-tool loop on the chat route and prints each step from
+`ai_calls` with its cost.
 
 ## Remaining work
 
