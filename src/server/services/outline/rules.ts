@@ -108,7 +108,10 @@ function assessmentsIn(text: string, key: string): Assessment[] {
       part
         .slice(0, named.index! + named[0].length)
         .replace(/^[\s\d|.:-]+/, '')
-        .replace(/^.*?\b(two|three|four|one|a|an|the)\s+/i, ''),
+        // A count stays in the title, so "Two essays" can become Essay 1 and Essay 2 below.
+        .replace(/^.*?\b(?:(two|three|four|five|six|\d)\s+|(?:one|a|an|the)\s+)/i, (_, n?: string) =>
+          n ? `${n} ` : '',
+        ),
     );
     const title = clean((before.length > 2 ? before : named[0]).replace(/\s*\(.*$/, ''));
     out.push({
@@ -121,6 +124,40 @@ function assessmentsIn(text: string, key: string): Assessment[] {
     });
   }
   return out;
+}
+
+const COUNTS: Record<string, number> = { two: 2, three: 3, four: 4, five: 5, six: 6 };
+
+const singular = (word: string) =>
+  word
+    .replace(/zzes$/i, 'z')
+    .replace(/(ch|sh|x)es$/i, '$1')
+    .replace(/ies$/i, 'y')
+    .replace(/s$/i, '');
+
+/**
+ * One assessment for each one a counted title names, after either reading: "Two essays" at 30% each
+ * becomes Essay 1 and Essay 2 at 30%. A weight is read as each one's share when the cited text says
+ * "each", otherwise as the total and split evenly.
+ */
+export function expandCounted<A extends { title: string; weight: number | null; blocks: string[] }>(
+  assessments: A[],
+  blockText: (key: string) => string,
+): A[] {
+  return assessments.flatMap(a => {
+    const m = /^(two|three|four|five|six|[2-6])\s+(.+)$/i.exec(a.title.trim());
+    if (!m) return [a];
+    const n = COUNTS[m[1]!.toLowerCase()] ?? Number(m[1]);
+    const words = m[2]!.split(/\s+/);
+    const name = [...words.slice(0, -1), singular(words.at(-1)!)].join(' ');
+    const each = a.blocks.some(k => /%\s*each\b|each\s+(?:worth\s+)?\d/i.test(blockText(k)));
+    const weight = a.weight === null || each ? a.weight : Math.round((a.weight / n) * 10) / 10;
+    return Array.from({ length: n }, (_, i) => ({
+      ...a,
+      title: `${name.charAt(0).toUpperCase()}${name.slice(1)} ${i + 1}`,
+      weight,
+    }));
+  });
 }
 
 export function readSyllabusRules(input: SyllabusInput): SyllabusReading {

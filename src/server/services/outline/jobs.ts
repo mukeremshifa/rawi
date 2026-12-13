@@ -18,7 +18,7 @@ import { run, type Task } from '../../ai/engine';
 import { fundingFor } from '../../ai/funding';
 import { outlineTasks } from './tasks';
 import { ingestPending, runIngest } from '../knowledge/ingest';
-import { assignTopicsRules, rulesProvider } from './rules';
+import { assignTopicsRules, expandCounted, rulesProvider } from './rules';
 import {
   citedOnly,
   housePunctuation,
@@ -391,7 +391,10 @@ async function prepare(db: SocketDb, job: Job): Promise<Prepared | null> {
           await reassignAll(tx, scope);
         }
         const position = new Map(kept.map((t, i) => [t.index, ids[i]!]));
-        const assessments = citedOnly(reading.assessments, a => a.blocks, known).map(a => ({
+        const assessments = expandCounted(
+          citedOnly(reading.assessments, a => a.blocks, known),
+          k => input.blocks.find(b => b.key === k)?.text ?? '',
+        ).map(a => ({
           title: a.title.trim(),
           type: a.type,
           date: a.date && /^\d{4}-\d{2}-\d{2}$/.test(a.date) && !Number.isNaN(Date.parse(a.date)) ? a.date : null,

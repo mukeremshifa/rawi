@@ -72,6 +72,7 @@ export function syllabusPrompt(input: SyllabusInput) {
     'A summary is one or two sentences written only from the cited text.',
     'When a current outline is supplied, reuse a current topic\'s key in "existing" whenever your topic is about the same subject, even if you word the title differently.',
     'Assessments: title, type, the date only when stated, the weight only when stated, and the topics each covers when the syllabus says.',
+    'List each assessment on its own. "Two essays (30% each)" is Essay 1 at 30% and Essay 2 at 30%.',
     DATA,
     HOUSE(input),
   ].join('\n');
