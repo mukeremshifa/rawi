@@ -16,8 +16,15 @@ import {
 } from '../../db/schema';
 import { ApiError } from '../../errors';
 import { budget, run } from '../../ai/engine';
-import { addDays, daysBetweenDates, localISO, weekStart } from '../../../shared/domain/planner';
-import { codeSummary, decide, inDays, type Decision, type PolicyCourse } from '../../../shared/domain/agent';
+import { addDays, daysBetweenDates, localISO } from '../../../shared/domain/planner';
+import {
+  codeSummary,
+  decide,
+  inDays,
+  planningWeek,
+  type Decision,
+  type PolicyCourse,
+} from '../../../shared/domain/agent';
 import type { AgentAction, AgentObservation, AgentRun, AgentTrigger, AgentView } from '../../../shared/contracts/agent';
 import { topicMastery } from '../questions/results';
 import { listGoals } from './goals';
@@ -34,7 +41,7 @@ import { languageSignals } from './signals';
 /** How long a run may hold the workspace before another may start. */
 const LEASE_SECONDS = 300;
 /** The least time between runs, by what started them. */
-const GAP_SECONDS: Record<AgentTrigger, number> = { schedule: 6 * 3600, session: 600, student: 60 };
+const GAP_SECONDS: Record<AgentTrigger, number> = { schedule: 6 * 3600, session: 600, student: 60, setup: 60 };
 /** Workspaces one sweep looks at. */
 const SWEEP = 10;
 /** Days of marked answers the support split reads. */
@@ -49,14 +56,17 @@ export interface Observed {
 }
 
 export async function observe(db: SocketDb | ReadDb, workspaceId: string, now = new Date()): Promise<Observed> {
-  const [prefs] = await db
-    .select({ timezone: preferences.timezone })
-    .from(preferences)
-    .where(eq(preferences.workspaceId, workspaceId));
+  const [[prefs], [planner]] = await Promise.all([
+    db.select({ timezone: preferences.timezone }).from(preferences).where(eq(preferences.workspaceId, workspaceId)),
+    db
+      .select({ availability: plannerState.availability })
+      .from(plannerState)
+      .where(eq(plannerState.workspaceId, workspaceId)),
+  ]);
   const timezone = prefs?.timezone ?? 'UTC',
     today = localISO(now, timezone),
-    week = weekStart(today);
-  const [courseRows, goals, dated, topicRows, sessionRows, [planner], doneRows, mastery, language] = await Promise.all([
+    week = planningWeek(today, planner?.availability);
+  const [courseRows, goals, dated, topicRows, sessionRows, doneRows, mastery, language] = await Promise.all([
     db
       .select({ id: courses.id, name: courses.name })
       .from(courses)
@@ -92,10 +102,6 @@ export async function observe(db: SocketDb | ReadDb, workspaceId: string, now = 
           lte(plannedSessions.date, addDays(week, 6)),
         ),
       ),
-    db
-      .select({ availability: plannerState.availability })
-      .from(plannerState)
-      .where(eq(plannerState.workspaceId, workspaceId)),
     db
       .select({ key: agentActions.key })
       .from(agentActions)

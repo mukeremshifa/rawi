@@ -532,6 +532,9 @@ export async function progress(db: SocketDb, workspaceId: string) {
   const suggestions = buildPlan({
     ...data,
     todaysSessions: data.sessions.filter(s => s.date === now.date),
+    nextSession: data.sessions
+      .filter(s => s.date > now.date && s.status === 'planned')
+      .sort((a, b) => a.date.localeCompare(b.date) || a.startMinutes - b.startMinutes)[0],
     now: new Date(),
   }).map(s => {
     // A tutor suggestion opens a new session on its topic. Whether replies are available is the tutor page's to say.

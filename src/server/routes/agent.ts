@@ -7,9 +7,13 @@ import { jsonInput, type BackendContext } from '../http';
 
 export const agentRoutes = new Hono<BackendContext>();
 agentRoutes.get('/agent', async c => c.json(await agentView(c.get('db'), c.get('workspaceId'))));
-/** The student asks Rawi to look now. A run started less than a minute ago stands instead. */
+/**
+ * The student asks Rawi to look now, or a new account's setup asks for its first plan once the
+ * first reading is read. A run started less than a minute ago stands instead.
+ */
 agentRoutes.post('/agent/run', async c => {
-  const started = await runAgentWith(c.env, c.get('socket'), c.get('workspaceId'), 'student');
+  const trigger = c.req.query('trigger') === 'setup' ? 'setup' : 'student';
+  const started = await runAgentWith(c.env, c.get('socket'), c.get('workspaceId'), trigger);
   return c.json({ started: !!started, view: await agentView(c.get('socket'), c.get('workspaceId')) });
 });
 agentRoutes.post('/courses/:id/goals', async c =>
