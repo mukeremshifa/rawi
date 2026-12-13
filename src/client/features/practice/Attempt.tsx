@@ -10,7 +10,7 @@ import { Button } from '@/components/ui/button';
 import { FieldError } from '@/components/ui/field';
 import { SegmentedControl } from '@/components/ui/segmented-control';
 import { QuestionFeedback } from '@/features/practice/QuestionFeedback';
-import { returnPath } from '@/features/study/plan';
+import { returnName, returnPath } from '@/features/study/plan';
 import { useApi, useSave } from '@/lib/data';
 import { keys } from '@/lib/query';
 import { usePageMeta } from '@/lib/shell';
@@ -116,7 +116,7 @@ export function AttemptReview() {
           <div className="flex flex-wrap items-center gap-tight">
             {topicBack && (
               <Button asChild variant={missed.length ? 'secondary' : 'primary'}>
-                <Link to={topicBack}>Back to the topic</Link>
+                <Link to={topicBack}>Back to {returnName(topicBack)}</Link>
               </Button>
             )}
             {missed.length > 0 && (

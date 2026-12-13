@@ -71,20 +71,34 @@ export async function ensureScope(
     if (!row) throw notFound();
     name = row.content.title;
   } else if (input.kind === 'sections') name = input.name;
-  if (input.kind === 'material') {
-    const list = (await courseSections(db, { workspaceId, courseId })).filter(s => s.materialId === input.materialId);
+  // A material or one of its sections is saved as a selection, made once and found again by name and sections.
+  if (input.kind === 'material' || input.kind === 'section') {
+    const list = (await courseSections(db, { workspaceId, courseId })).filter(
+      s => s.materialId === input.materialId && (input.kind === 'material' || s.key === input.key),
+    );
     if (!list.length)
-      throw new ApiError(409, 'scope_empty', 'Rawi has not finished reading this material. Try again in a minute.');
+      throw new ApiError(
+        409,
+        'scope_empty',
+        input.kind === 'material'
+          ? 'Rawi has not finished reading this material. Try again in a minute.'
+          : 'Rawi has not finished reading this section, or the current version of the material no longer has it.',
+      );
+    const first = list[0]!;
+    const named = (input.kind === 'section' && first.heading ? `${first.title}: ${first.heading}` : first.title).slice(
+      0,
+      200,
+    );
     const sections = list.map(s => ({ materialId: s.materialId, key: s.key }));
     const same = (
       await db
         .select()
         .from(scopes)
-        .where(and(own, eq(scopes.kind, 'sections'), eq(scopes.name, list[0]!.title), eq(scopes.archived, false)))
+        .where(and(own, eq(scopes.kind, 'sections'), eq(scopes.name, named), eq(scopes.archived, false)))
     ).find(r => JSON.stringify(r.sections) === JSON.stringify(sections));
     if (same) return scopeView(db, workspaceId, same.id);
     const id = crypto.randomUUID();
-    await db.insert(scopes).values({ id, workspaceId, courseId, name: list[0]!.title, kind: 'sections', sections });
+    await db.insert(scopes).values({ id, workspaceId, courseId, name: named, kind: 'sections', sections });
     return scopeView(db, workspaceId, id);
   }
   const values = {

@@ -36,7 +36,7 @@ import { Hint } from '@/components/ui/tooltip';
 import { QuestionFeedback } from '@/features/practice/QuestionFeedback';
 import { QuestionView } from '@/features/practice/QuestionView';
 import { QuestionTerms } from '@/features/language/QuestionTerms';
-import { returnPath } from '@/features/study/plan';
+import { returnName, returnPath } from '@/features/study/plan';
 import { useAccount } from '@/lib/account';
 import { request } from '@/lib/api';
 import { useApi, useSave } from '@/lib/data';
@@ -67,7 +67,7 @@ export function Run() {
   const confirm = useConfirm();
   const { user } = useAccount();
   const record = useApi<LearningRun>(`/v1/runs/${id}`);
-  // A run started from a topic page goes back there, and so do its results.
+  // A run started from a topic page or the reader goes back there, and so do its results.
   const from = params.get('from');
   const save = useSave();
   const [drafts, setDrafts] = useState<Record<string, AnswerValue>>({});
@@ -315,7 +315,7 @@ export function Run() {
   const r = record.data;
   const topicBack = returnPath(from, r.courseId);
   const exitTo = topicBack ?? `/course/${r.courseId}/${r.exam ? 'exams' : 'practice'}`;
-  const exitLabel = topicBack ? 'Exit to the topic' : r.exam ? 'Exit to exams' : 'Exit to practice';
+  const exitLabel = topicBack ? `Exit to ${returnName(topicBack)}` : r.exam ? 'Exit to exams' : 'Exit to practice';
   if (r.state === 'active' && !item && r.pendingItems > 0) {
     return (
       <div className="mx-auto max-w-2xl px-4 py-16">
@@ -336,7 +336,7 @@ export function Run() {
             </Button>
           )}
           <Button asChild variant="secondary">
-            <Link to={exitTo}>{topicBack ? 'Back to the topic' : 'Back to practice'}</Link>
+            <Link to={exitTo}>{topicBack ? `Back to ${returnName(topicBack)}` : 'Back to practice'}</Link>
           </Button>
         </div>
       </div>
