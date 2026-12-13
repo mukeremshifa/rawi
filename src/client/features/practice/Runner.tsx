@@ -180,21 +180,27 @@ export function Run() {
         },
       });
   };
-  // While a save is in flight, an action waits for it, then goes.
-  const [queued, setQueued] = useState<'check' | 'reveal' | null>(null);
+  // While a save is in flight, an action waits for it, then goes. It belongs to the question it was
+  // asked on, so it is dropped if the page has moved on or the question was already settled.
+  const [queued, setQueued] = useState<{ action: 'check' | 'reveal'; itemId: string } | null>(null);
   const act = (action: 'check' | 'reveal') => {
-    if (blocked && dirty) setQueued(action);
+    if (!item) return;
+    if (blocked && dirty) setQueued({ action, itemId: item.id });
     else transition(action, dirty);
   };
   useEffect(() => {
     if (queued && !blocked) {
       setQueued(null);
-      transition(queued, dirty);
+      if (item?.id === queued.itemId && !(queued.action === 'check' ? item.checked : item.revealed))
+        transition(queued.action, dirty);
     }
   }, [queued, dirty, save.busy]);
   useEffect(() => {
     if (save.status === 'failed') setQueued(null);
   }, [save.status]);
+  // Check and Show model answer stay open while an autosave is in flight, so a press then is kept
+  // rather than lost. They show as working once pressed, or while an action of this kind is sent.
+  const acting = !!queued || (save.busy && !!pending.current?.path.endsWith('/transition'));
   const examAction = (action: 'navigate' | 'finish-section' | 'flag', position = run?.position ?? 0) => {
     if (run)
       send({
@@ -619,7 +625,7 @@ export function Run() {
             )}
             {canReveal && (
               <Button
-                loading={save.busy || !!queued}
+                loading={acting}
                 disabled={!!queued || (blocked && !dirty) || !answered(responseOf(item))}
                 onClick={() => act('reveal')}
               >
@@ -628,7 +634,7 @@ export function Run() {
             )}
             {canCheck && (
               <Button
-                loading={save.busy || !!queued}
+                loading={acting}
                 disabled={!!queued || (blocked && !dirty) || !answered(responseOf(item))}
                 onClick={() => act('check')}
               >
