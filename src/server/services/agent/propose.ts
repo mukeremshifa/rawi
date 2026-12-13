@@ -1,0 +1,511 @@
+import { z } from 'zod';
+import type { BackendBindings } from '../../config';
+import type { SocketDb } from '../../db/client';
+import { budget, run, type Task } from '../../ai/engine';
+import { tool, ToolError, type Tool, type ToolUse } from '../../ai/tools';
+import { DATA_RULE, escapeTags, house } from '../../ai/style';
+import { addDays, daysBetweenDates } from '../../../shared/domain/planner';
+import { calendarDate } from '../../../shared/contracts/planner';
+import { dayName, inDays, type Decision, type PolicyCourse } from '../../../shared/domain/agent';
+import type { AssessmentType } from '../../../shared/domain/types';
+
+/**
+ * The model's part of a run. Rules in code have already made a plan, which runs whatever happens
+ * here. The model sees the same observation and that plan, and may propose more steps through
+ * tools that wrap the agent's actions. A tool acts on nothing: it checks the proposal against the
+ * observation, gives it a key, refuses it with a reason the model can act on, or accepts it into
+ * the run's list. Code acts on the accepted steps after the loop, with the rules' steps, so a
+ * model that fails or proposes nothing leaves the rules' plan as it was.
+ *
+ * To add an action, such as the essay plan in X4: add its name to `AGENT_TOOLS`, write its executor
+ * in `tools.ts`, and add a proposal tool to `PROPOSALS` below that turns checked input into a
+ * `Decision` with a key.
+ */
+
+export const PROPOSE_PROMPT_VERSION = 'agent-propose-v1';
+
+/** What the model is shown, from the run's observation. */
+export interface Situation {
+  today: string;
+  weekStart: string;
+  hasAvailability: boolean;
+  firstLanguage: boolean;
+  courses: (PolicyCourse & {
+    /** Every dated assessment still to come, with or without a goal. */
+    assessments: {
+      id: string;
+      title: string;
+      type: AssessmentType;
+      date: string;
+      topicIds: string[];
+      weightPercent?: number;
+    }[];
+    /** Which assessment each goal works toward. */
+    goalAssessment: Map<string, string>;
+  })[];
+  /** The rules' plan for this run. */
+  plan: Decision[];
+  /** Keys acted on before. */
+  done: Set<string>;
+  /** Steps done in the last week, so the model does not propose them again in other words. */
+  recent: { tool: string; reason: string; on: string }[];
+  /** Questions the agent asked lately and the reply the student tapped. */
+  answers: { courseId: string | null; question: string; answer: string }[];
+}
+
+/** How far ahead an assessment makes the model worth asking. */
+export const CONSULT_WITHIN = 14;
+/** Steps the model may add to one run, and of those, how many may write questions. */
+const MAX_STEPS = 8;
+const MAX_PREPARE = 3;
+
+interface Refs {
+  course: Map<string, Situation['courses'][number]>;
+  goal: Map<string, { courseId: string; id: string; title: string; date: string | null }>;
+  assessment: Map<string, { courseId: string; id: string; title: string; date: string; goaled: boolean }>;
+  topic: Map<string, { courseId: string; id: string; title: string; level: string; due: number }>;
+}
+
+export interface ProposeInput {
+  situation: Situation;
+  refs: Refs;
+  /** Filled by the tools: the steps code accepted, in the order proposed. */
+  accepted: Decision[];
+  proposed: number;
+}
+
+/** Short names for ids, so the model copies "t3" rather than a UUID. */
+export function refsOf(s: Situation): Refs {
+  const refs: Refs = { course: new Map(), goal: new Map(), assessment: new Map(), topic: new Map() };
+  for (const c of s.courses) {
+    refs.course.set(`c${refs.course.size + 1}`, c);
+    for (const g of c.goals) refs.goal.set(`g${refs.goal.size + 1}`, { courseId: c.courseId, ...g });
+    for (const a of c.assessments)
+      refs.assessment.set(`a${refs.assessment.size + 1}`, {
+        courseId: c.courseId,
+        id: a.id,
+        title: a.title,
+        date: a.date,
+        goaled: !c.ungoaled.some(u => u.id === a.id),
+      });
+    for (const t of c.topics)
+      refs.topic.set(`t${refs.topic.size + 1}`, {
+        courseId: c.courseId,
+        id: t.topicId,
+        title: t.title,
+        level: t.level,
+        due: t.due,
+      });
+  }
+  return refs;
+}
+const refOf = <V extends { id?: string; courseId?: string }>(map: Map<string, V>, pick: (v: V) => boolean) =>
+  [...map].find(([, v]) => pick(v))?.[0];
+
+/** Whether anything is coming up that the model could help prepare for. */
+export function worthAsking(s: Situation) {
+  return s.courses.some(c =>
+    c.assessments.some(a => {
+      const days = daysBetweenDates(s.today, a.date);
+      return days >= 0 && days <= CONSULT_WITHIN;
+    }),
+  );
+}
+
+const LEVEL: Record<string, string> = {
+  'not-checked': 'not checked yet',
+  shaky: 'shaky',
+  learning: 'learning',
+  secure: 'secure',
+};
+
+/** The observation as the model reads it. Titles come from the student's documents, so they are escaped. */
+export function describe(s: Situation, refs: Refs) {
+  const e = escapeTags;
+  const lines: string[] = [];
+  for (const [ref, c] of refs.course) {
+    lines.push(`Course ${ref}: ${e(c.name)}`);
+    const topicRef = (id: string) => refOf(refs.topic, t => t.id === id) ?? '';
+    for (const a of c.assessments) {
+      const goal = [...c.goalAssessment].find(([, aid]) => aid === a.id)?.[0];
+      const gref = goal ? refOf(refs.goal, g => g.id === goal) : undefined;
+      const days = daysBetweenDates(s.today, a.date);
+      lines.push(
+        `  Assessment ${refOf(refs.assessment, x => x.id === a.id)}: ${e(a.title)}, ${a.type}, on ${dayName(a.date)} (${inDays(days)})` +
+          `${a.weightPercent ? `, ${a.weightPercent}% of the grade` : ''}` +
+          `${a.topicIds.length ? `, covers ${a.topicIds.map(topicRef).filter(Boolean).join(', ')}` : ', topics not recorded'}` +
+          `${gref ? `, goal ${gref}` : c.ungoaled.some(u => u.id === a.id) ? ', no goal yet' : ', the student closed or dropped its goal'}`,
+      );
+    }
+    for (const g of c.goals)
+      if (!c.assessments.some(a => a.id === c.goalAssessment.get(g.id)))
+        lines.push(
+          `  Goal ${refOf(refs.goal, x => x.id === g.id)}: ${e(g.title)}${g.date ? ` on ${dayName(g.date)}` : ', no date'}`,
+        );
+    if (c.topics.length)
+      lines.push(
+        `  Topics: ${c.topics
+          .map(
+            t => `${topicRef(t.topicId)} ${e(t.title)} (${LEVEL[t.level]}${t.due ? `, ${t.due} due for review` : ''})`,
+          )
+          .join('. ')}`,
+      );
+    lines.push(
+      `  Planned sessions in the planning week: ${c.plannedThisWeek}. Planned sessions missed in the last week: ${c.missed.length}.` +
+        ` Glossary: ${c.glossaryReady ? 'ready' : 'not made'}.`,
+    );
+  }
+  const courseRef = (id: string | null) => (id ? (refOf(refs.course, c => c.courseId === id) ?? '') : 'all');
+  return [
+    `Today is ${dayName(s.today)} (${s.today}). Rawi plans the week starting ${dayName(s.weekStart)}.`,
+    `Study times: ${s.hasAvailability ? 'set' : 'not set, so no week can be planned'}. First language for a glossary: ${s.firstLanguage ? 'set' : 'not set'}.`,
+    '<document>',
+    ...lines,
+    '',
+    'The rules plan, which runs whatever you do:',
+    ...(s.plan.length ? s.plan.map(d => `- ${d.tool} (${courseRef(d.courseId)}): ${e(d.reason)}`) : ['- nothing']),
+    '',
+    'Done in the last week:',
+    ...(s.recent.length ? s.recent.map(r => `- ${r.on} ${r.tool}: ${e(r.reason)}`) : ['- nothing']),
+    ...(s.answers.length
+      ? [
+          '',
+          'Questions Rawi asked and the reply the student chose:',
+          ...s.answers.map(a => `- (${courseRef(a.courseId)}) ${e(a.question)} Reply: ${e(a.answer)}`),
+        ]
+      : []),
+    '</document>',
+  ].join('\n');
+}
+
+/** Product text the model writes: plain, short, and without dashes or semicolons. */
+const words = (max: number) => z.string().trim().min(2).max(max);
+const reason = words(300).describe(
+  'Why, in one or two plain sentences to the student, about Rawi in the third person, such as "The essay is in 5 days and covers two shaky topics, so Rawi wrote questions on them."',
+);
+function plain(text: string, what: string) {
+  if (/[—–;]/.test(text) || text.includes('--'))
+    throw new ToolError(`The ${what} uses a dash or a semicolon. Rewrite it with a comma or a full stop.`);
+  if (/\b[cgat]\d{1,3}\b/.test(text))
+    throw new ToolError(
+      `The ${what} uses a reference such as t1. The student reads it, so name things by their titles.`,
+    );
+  return text;
+}
+
+function find<V>(map: Map<string, V>, ref: string, what: string, list: string): V {
+  const v = map.get(ref.trim());
+  if (!v) throw new ToolError(`No ${what} "${ref}". Use a ${what} reference from the document, such as ${list}.`);
+  return v;
+}
+
+/** Accept a step unless its key was acted on, is in the rules' plan, or was already accepted. */
+function accept(use: ToolUse<ProposeInput>, d: Omit<Decision, 'decidedBy' | 'reason'>, why: string) {
+  const i = use.input;
+  const r = plain(why, 'reason');
+  if (i.situation.done.has(d.key)) throw new ToolError('Rawi already did this. Propose something else, or nothing.');
+  if (i.situation.plan.some(p => p.key === d.key))
+    throw new ToolError('The rules plan already does this, so it will run. Propose something else, or nothing.');
+  if (i.accepted.some(p => p.key === d.key)) throw new ToolError('You already proposed this in this run.');
+  if (i.accepted.length >= MAX_STEPS) throw new ToolError(`A run takes ${MAX_STEPS} proposed steps at most. Stop now.`);
+  i.accepted.push({ ...d, reason: r, decidedBy: 'model' });
+  return 'Accepted. It runs after you finish.';
+}
+
+const course = z.string().describe('A course reference, such as c1');
+
+const PROPOSALS: Tool<ProposeInput>[] = [
+  tool({
+    name: 'set_goal',
+    description: 'Make a goal of a dated assessment that has no goal yet. Rawi then works toward it.',
+    input: z.object({ assessment: z.string().describe('An assessment reference, such as a1'), reason }),
+    run: async ({ assessment, reason }, use: ToolUse<ProposeInput>) => {
+      const a = find(use.input.refs.assessment, assessment, 'assessment', 'a1')!;
+      if (a.goaled) throw new ToolError('That assessment already has a goal.');
+      return accept(
+        use,
+        {
+          tool: 'set_goal',
+          courseId: a.courseId,
+          key: `goal:${a.id}`,
+          input: { assessmentId: a.id, title: a.title, date: a.date },
+        },
+        reason,
+      );
+    },
+  }),
+  tool({
+    name: 'close_goal',
+    description: 'Close a goal whose date has passed.',
+    input: z.object({ goal: z.string().describe('A goal reference, such as g1'), reason }),
+    run: async ({ goal, reason }, use: ToolUse<ProposeInput>) => {
+      const g = find(use.input.refs.goal, goal, 'goal', 'g1')!;
+      if (!g.date || g.date >= use.input.situation.today)
+        throw new ToolError('Only a goal whose date has passed can be closed. The student closes the others.');
+      return accept(
+        use,
+        { tool: 'close_goal', courseId: g.courseId, key: `close:${g.id}`, input: { goalId: g.id } },
+        reason,
+      );
+    },
+  }),
+  tool({
+    name: 'plan_week',
+    description:
+      'Plan study sessions for the planning week in the study times the student set. The planner puts nearer and heavier assessments and weaker topics first.',
+    input: z.object({ reason }),
+    run: async ({ reason }, use: ToolUse<ProposeInput>) => {
+      const s = use.input.situation;
+      if (!s.hasAvailability)
+        throw new ToolError(
+          'No study times are set, so no week can be planned. Rawi already asks the student for them.',
+        );
+      return accept(
+        use,
+        { tool: 'plan_week', courseId: null, key: `plan:${s.weekStart}:${s.today}`, input: { weekStart: s.weekStart } },
+        reason,
+      );
+    },
+  }),
+  tool({
+    name: 'prepare_questions',
+    description: `Write new practice questions on one topic, aimed at its weakest sections. Once a topic a week. Slow, so at most ${MAX_PREPARE} topics a run, the ones that matter most for what is coming.`,
+    input: z.object({ topic: z.string().describe('A topic reference, such as t3'), reason }),
+    run: async ({ topic, reason }, use: ToolUse<ProposeInput>) => {
+      const t = find(use.input.refs.topic, topic, 'topic', 't1')!;
+      if (t.level === 'secure' && !t.due)
+        throw new ToolError('That topic is secure with nothing due. Pick a weaker one.');
+      if (use.input.accepted.filter(d => d.tool === 'prepare_questions').length >= MAX_PREPARE)
+        throw new ToolError(`Questions are written for ${MAX_PREPARE} topics a run at most.`);
+      return accept(
+        use,
+        {
+          tool: 'prepare_questions',
+          courseId: t.courseId,
+          key: `prepare:topic:${t.id}:${use.input.situation.weekStart}`,
+          input: { topicId: t.id },
+        },
+        reason,
+      );
+    },
+  }),
+  tool({
+    name: 'prepare_glossary',
+    description: "Gloss the terms a course defines in the student's first language. Only when one is set.",
+    input: z.object({ course, reason }),
+    run: async ({ course, reason }, use: ToolUse<ProposeInput>) => {
+      const c = find(use.input.refs.course, course, 'course', 'c1')!;
+      if (!use.input.situation.firstLanguage) throw new ToolError('No first language is set.');
+      if (c.glossaryReady) throw new ToolError('That glossary is ready already.');
+      return accept(
+        use,
+        {
+          tool: 'prepare_glossary',
+          courseId: c.courseId,
+          key: `glossary:${c.courseId}`,
+          input: { title: `The ${c.name} glossary is ready`, to: `/course/${c.courseId}/glossary` },
+          notify: true,
+          remindOn: use.input.situation.today,
+        },
+        reason,
+      );
+    },
+  }),
+  tool({
+    name: 'schedule_check',
+    description:
+      'Remind the student on a later day to check themselves on one topic, such as two days before an assessment. Once a topic a week.',
+    input: z.object({
+      topic: z.string().describe('A topic reference, such as t3'),
+      date: calendarDate.describe('The day of the reminder, YYYY-MM-DD, within the next 14 days'),
+      reason,
+    }),
+    run: async ({ topic, date, reason }, use: ToolUse<ProposeInput>) => {
+      const s = use.input.situation;
+      const t = find(use.input.refs.topic, topic, 'topic', 't1')!;
+      if (date < s.today || date > addDays(s.today, 14))
+        throw new ToolError(`The date must be from ${s.today} to ${addDays(s.today, 14)}.`);
+      return accept(
+        use,
+        {
+          tool: 'schedule_check',
+          courseId: t.courseId,
+          key: `check:${t.id}:${s.weekStart}`,
+          input: {
+            topicId: t.id,
+            date,
+            title: `Check yourself on ${t.title}`,
+            to: `/course/${t.courseId}/topics/${t.id}`,
+          },
+          notify: true,
+          remindOn: date,
+        },
+        reason,
+      );
+    },
+  }),
+  tool({
+    name: 'send_reminder',
+    description: 'Show the student a reminder today that opens one page. One a course a week.',
+    input: z.object({
+      course,
+      title: words(80).describe('The reminder as the student reads it, such as "Start on the membranes essay"'),
+      open: z.enum(['practice', 'tutor', 'planner', 'course']).describe('The page the reminder opens'),
+      reason,
+    }),
+    run: async ({ course, title, open, reason }, use: ToolUse<ProposeInput>) => {
+      const c = find(use.input.refs.course, course, 'course', 'c1')!;
+      const to = {
+        practice: `/course/${c.courseId}/practice`,
+        tutor: `/course/${c.courseId}/tutor`,
+        planner: '/planner',
+        course: `/course/${c.courseId}`,
+      }[open];
+      return accept(
+        use,
+        {
+          tool: 'send_reminder',
+          courseId: c.courseId,
+          key: `nudge:${c.courseId}:${use.input.situation.weekStart}`,
+          input: { title: plain(title, 'title'), to },
+          notify: true,
+          remindOn: use.input.situation.today,
+        },
+        reason,
+      );
+    },
+  }),
+  tool({
+    name: 'update_tutor_notes',
+    description:
+      "Add one line to the course's notes for the tutor, which it reads before every session, such as what an assessment asks for. One line a course a week.",
+    input: z.object({ course, line: words(240).describe('The line, addressed to the tutor'), reason }),
+    run: async ({ course, line, reason }, use: ToolUse<ProposeInput>) => {
+      const c = find(use.input.refs.course, course, 'course', 'c1')!;
+      return accept(
+        use,
+        {
+          tool: 'update_tutor_notes',
+          courseId: c.courseId,
+          key: `notes-model:${c.courseId}:${use.input.situation.weekStart}`,
+          input: { line: plain(line, 'line') },
+        },
+        reason,
+      );
+    },
+  }),
+  tool({
+    name: 'ask_student',
+    description:
+      'Ask the student one short question with two to four replies to tap, shown with their reminders. Ask only what changes what Rawi does next, such as which essay question they chose. Rawi reads the reply on its next run. One question a course a week.',
+    input: z.object({
+      course,
+      question: words(140).describe('The question, ending with a question mark'),
+      replies: z.array(words(40)).min(2).max(4).describe('Two to four short replies'),
+      reason,
+    }),
+    run: async ({ course, question, replies, reason }, use: ToolUse<ProposeInput>) => {
+      const c = find(use.input.refs.course, course, 'course', 'c1')!;
+      if (!question.endsWith('?')) throw new ToolError('End the question with a question mark.');
+      if (new Set(replies.map(r => r.toLowerCase())).size !== replies.length)
+        throw new ToolError('The replies must differ.');
+      return accept(
+        use,
+        {
+          tool: 'ask_student',
+          courseId: c.courseId,
+          key: `ask:${c.courseId}:${use.input.situation.weekStart}`,
+          input: {
+            title: plain(question, 'question'),
+            question,
+            replies: replies.map(r => plain(r, 'reply')),
+            answer: null,
+            to: '/agent',
+          },
+          notify: true,
+          remindOn: use.input.situation.today,
+        },
+        reason,
+      );
+    },
+  }),
+];
+
+const proposeTask: Task<ProposeInput, string> = {
+  name: 'agent.propose',
+  promptVersion: PROPOSE_PROMPT_VERSION,
+  temperature: 0.2,
+  needs: { skill: 'chat', data: 'student', lane: 'background', maxOutput: 1500, cache: 'none', attempts: 1 },
+  language: () => 'en',
+  build: i => ({
+    system: [
+      'You are Rawi, a study agent for one university student. Rules in code handle the basics: they set goals, plan the week in the study times the student gave, write questions for an assessment as a whole, and send countdown reminders. Their steps are in the rules plan or in what was done in the last week, and they run whatever you do.',
+      `Your job is what the rules cannot do: shape the preparation for each assessment in the next ${CONSULT_WITHIN} days to its kind, nearest first.`,
+      'An essay or a presentation asks the student to understand and argue, not only to answer quiz questions. Good steps for one: questions on each topic it covers that is not secure yet, one topic per prepare_questions call. A line in the tutor notes saying what the assessment is, when it is due and which topics it covers, so the tutor helps the student build an argument. A question to the student whose reply changes what Rawi does next, such as which essay question they chose or how far along their draft is. A check on the weakest topic a day or two before it is due.',
+      'For an exam or a quiz, aim questions at the shaky and unchecked topics it covers, and schedule a check before it.',
+      "Do not repeat a step in the rules plan or in the last week. Use the student's replies to Rawi's questions. Use only the references in the document.",
+      'Call every tool you need in one turn. If a tool refuses, fix the call or drop it. If each assessment is already prepared for in these ways, call no tool. Then reply with the one word Done.',
+      DATA_RULE,
+      house('en'),
+    ].join('\n'),
+    prompt: describe(i.situation, i.refs),
+  }),
+  // The proposals are the result, and the reply only ends the loop.
+  check: () => 'done',
+  // Every call that passed its schema counts as proposed, accepted or not.
+  tools: {
+    allow: PROPOSALS.map(t => ({ ...t, run: (args, use) => (use.input.proposed++, t.run(args, use)) })),
+    maxSteps: 3,
+    maxTokens: 40_000,
+  },
+};
+
+export interface Proposal {
+  accepted: Decision[];
+  proposed: number;
+  fallback: boolean;
+}
+
+/**
+ * Ask the model for further steps. Never throws: a failed call returns what was accepted before it
+ * failed, marked as a fallback, and the run goes on with the rules' plan.
+ */
+export async function propose(
+  env: BackendBindings,
+  db: SocketDb,
+  workspaceId: string,
+  runId: string,
+  operationId: string,
+  situation: Situation,
+): Promise<Proposal> {
+  const input: ProposeInput = { situation, refs: refsOf(situation), accepted: [], proposed: 0 };
+  try {
+    await run(
+      env,
+      { db, workspaceId, jobId: runId, operationId, budget: budget(proposeTask.tools!.maxSteps, 40_000, 90) },
+      proposeTask,
+      input,
+    );
+    return { accepted: input.accepted, proposed: input.proposed, fallback: false };
+  } catch (error) {
+    console.error(
+      JSON.stringify({
+        operation: 'agent.propose',
+        error: error instanceof Error ? error.message.slice(0, 200) : 'unavailable',
+      }),
+    );
+    // Steps accepted before the failure passed their checks, so they stand.
+    return { accepted: input.accepted, proposed: input.proposed, fallback: true };
+  }
+}
+
+/**
+ * What the model would be shown, as a fingerprint, so a run where nothing changed since the last
+ * look skips the call. The plan and the week's steps are left out: they follow from the rest.
+ */
+export async function fingerprintOf(situation: Situation) {
+  const s = { ...situation, plan: [], recent: [] };
+  const text = describe(s, refsOf(s));
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`${PROPOSE_PROMPT_VERSION}\n${text}`));
+  return [...new Uint8Array(digest)].map(b => b.toString(16).padStart(2, '0')).join('');
+}

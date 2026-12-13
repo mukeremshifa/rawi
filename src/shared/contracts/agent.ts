@@ -4,7 +4,8 @@ import { calendarDate } from './planner';
 
 /**
  * The study agent: a goal per course, and a log of every run and every action it took, with the
- * reason in plain words. Code decides each action. The log is what the student reads on
+ * reason in plain words. Rules in code decide a plan, a model may propose more steps through
+ * tools, and code checks each one before it acts. The log is what the student reads on
  * "What Rawi did and why".
  */
 
@@ -49,6 +50,7 @@ export const AGENT_TOOLS = [
   'schedule_check',
   'send_reminder',
   'update_tutor_notes',
+  'ask_student',
 ] as const;
 export type AgentTool = (typeof AGENT_TOOLS)[number];
 
@@ -61,7 +63,19 @@ export const TOOL_LABEL: Record<AgentTool, string> = {
   schedule_check: 'Scheduled a check',
   send_reminder: 'Sent a reminder',
   update_tutor_notes: 'Updated tutor notes',
+  ask_student: 'Asked you a question',
 };
+
+/** A question the agent asked, with the replies the student can tap, and the one they chose. */
+export interface AgentAsk {
+  question: string;
+  replies: string[];
+  answer: string | null;
+}
+export const askAnswer = z.strictObject({
+  operationId: uuid,
+  reply: z.string().trim().min(1).max(60),
+});
 
 /** What the agent saw before it decided, kept with the run so the log can show it. */
 export interface AgentObservation {
@@ -79,6 +93,12 @@ export interface AgentObservation {
     languageSupported: number;
   }[];
   hasAvailability: boolean;
+  /**
+   * The model's part of the run: how many steps it proposed, how many code accepted, and what the
+   * call cost. `fallback` means the call failed and only the rules ran. Absent when the run did not
+   * ask the model, because nothing was coming up or nothing had changed since it last looked.
+   */
+  model?: { proposed: number; accepted: number; costMicros: number; fallback: boolean; fingerprint: string };
 }
 
 export interface AgentAction {
@@ -93,6 +113,7 @@ export interface AgentAction {
   notify: boolean;
   costMicros: number;
   at: string;
+  ask?: AgentAsk;
 }
 
 export interface AgentRun {

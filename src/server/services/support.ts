@@ -229,6 +229,8 @@ async function reminders(db: ReadDb | SocketDb | Transaction, workspaceId: strin
     category: string;
     to: string;
     status?: 'read' | 'dismissed';
+    /** A question from the agent, answered by tapping a reply. */
+    ask?: { actionId: string; replies: string[] };
   }[];
   if (settings.assessments)
     for (const a of data.assessments
