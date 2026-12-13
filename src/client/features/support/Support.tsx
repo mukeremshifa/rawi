@@ -8,6 +8,7 @@ import {
   ListChecksIcon,
   MessageCircleIcon,
   SearchIcon,
+  TextQuoteIcon,
 } from 'lucide-react';
 import type { SearchResults } from '../../../server/api-types';
 
@@ -27,6 +28,7 @@ const KIND_ICON: Record<string, typeof SearchIcon> = {
   'Practice set': ListChecksIcon,
   'Tutor session': MessageCircleIcon,
   Attempt: HistoryIcon,
+  Section: TextQuoteIcon,
 };
 const KIND_PLURAL: Record<string, string> = {
   Course: 'Courses',
@@ -35,9 +37,10 @@ const KIND_PLURAL: Record<string, string> = {
   'Practice set': 'Practice sets',
   'Tutor session': 'Tutor sessions',
   Attempt: 'Attempts',
+  Section: 'In your materials',
 };
 
-/** The title with the searched words in bold. */
+/** The text with the searched words in bold. */
 function Highlight({ text, query }: { text: string; query: string }) {
   const words = query
     .split(/\s+/)
@@ -56,7 +59,10 @@ function Highlight({ text, query }: { text: string; query: string }) {
   );
 }
 
-/** Search: titles across courses, materials, topics, sets, sessions and attempts. */
+/**
+ * Search: titles across courses, materials, topics, sets, sessions and attempts, and the text of
+ * current materials, one result per section with a snippet that opens the passage in the reader.
+ */
 export function Search() {
   const [params, setParams] = useSearchParams();
   const submitted = params.get('q') ?? '';
@@ -79,7 +85,7 @@ export function Search() {
           autoFocus
           className="h-10 pl-9 text-md"
           maxLength={100}
-          placeholder="Search titles in your workspace"
+          placeholder="Search titles and the text of your materials"
           value={query}
           onChange={e => setQuery(e.target.value)}
         />
@@ -118,7 +124,16 @@ export function Search() {
                           <span className="truncate">
                             <Highlight text={r.title} query={submitted} />
                           </span>
-                          {r.course && <span className="text-muted-foreground truncate text-sm">{r.course}</span>}
+                          {(r.material || r.course) && (
+                            <span className="text-muted-foreground truncate text-sm">
+                              {[r.material, r.course].filter(Boolean).join(' · ')}
+                            </span>
+                          )}
+                          {r.snippet && (
+                            <span className="text-muted-foreground mt-0.5 line-clamp-2 text-sm">
+                              <Highlight text={r.snippet} query={submitted} />
+                            </span>
+                          )}
                         </span>
                         <span className="text-muted-foreground shrink-0 text-sm">{group}</span>
                       </Link>

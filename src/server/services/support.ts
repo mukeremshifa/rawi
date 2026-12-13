@@ -9,98 +9,201 @@ import {
   learningAttempts,
   topics,
   reminderStates,
+  knowledgeChunks,
 } from '../db/schema';
+import { reads } from '../db/reads';
+import { detectLanguage, searchConfig } from './knowledge/language';
 import { planningWith } from './planning';
 import { addDays } from '../../shared/domain/planner';
 import { zonedParts } from '../../shared/contracts/planner';
 import { operation } from './learning';
 import { notFound } from '../errors';
 import type { ReadDb, SocketDb, Transaction } from '../db/client';
+/** Section hits a search returns, one per section, best match first. */
+const SECTION_HITS = 10;
+
+/**
+ * The text query for a search: every word must appear, and the last one may be cut short, so
+ * "sodium pot" finds the sodium-potassium pump while the student is still typing.
+ */
+function textQuery(query: string) {
+  const words = (query.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).filter(w => w.length >= 2).slice(0, 8);
+  return words.length
+    ? words.map((w, i) => (i === words.length - 1 && w.length >= 3 ? `${w}:*` : w)).join(' & ')
+    : null;
+}
+
+/** A crude stem, so "encomienda" finds "encomiendas" when the snippet is cut. */
+const stem = (word: string) => (word.length > 6 ? word.slice(0, Math.max(5, word.length - 3)) : word);
+/** The searched words as stems, letters and digits only. */
+const stemsOf = (query: string) => [...new Set((query.toLowerCase().match(/[\p{L}\p{N}]{2,}/gu) ?? []).map(stem))];
+
+/**
+ * The block of a passage that holds most of the searched words, so the reader opens on it. A
+ * passage joins its blocks with a blank line, and when the parts do not line up with the blocks
+ * the passage's first block is used.
+ */
+function bestBlock(text: string, blockIds: string[], query: string) {
+  const parts = text.split('\n\n');
+  if (parts.length !== blockIds.length) return blockIds[0];
+  const stems = stemsOf(query);
+  const scores = parts.map(p => stems.filter(w => p.toLowerCase().includes(w)).length);
+  return blockIds[scores.indexOf(Math.max(...scores))];
+}
+
+/** About two lines of a passage, as plain text, where most of the searched words appear together. */
+export function snippet(text: string, query: string, size = 200) {
+  const plain = text
+    .replace(/!\[[^\]]*\]\([^)]*\)/g, ' ')
+    .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/^\s*#+\s*/gm, '')
+    .replace(/[*`|>]+|_{2,}/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const lower = plain.toLowerCase();
+  const stems = stemsOf(query);
+  // Stems hold letters and digits only, so each is a plain pattern.
+  const places = stems.map(w => [...lower.matchAll(new RegExp(w, 'gu'))].map(m => m.index));
+  // The place where the most searched words fall within one snippet, the earliest of equals.
+  let found = 0,
+    most = 0;
+  for (const p of places.flat().sort((x, y) => x - y)) {
+    const near = places.filter(list => list.some(q => q >= p - 70 && q <= p + size - 70)).length;
+    if (near > most) [found, most] = [p, near];
+  }
+  // Start at the match's sentence when it begins close by, otherwise at a word a little before it.
+  const sentence = Math.max(...['. ', '? ', '! '].map(m => plain.lastIndexOf(m, found) + 2));
+  let start = found - sentence <= 120 && sentence > 1 ? sentence : Math.max(0, found - 70);
+  if (start > 0 && start !== sentence) start = plain.indexOf(' ', start) + 1 || start;
+  let end = Math.min(plain.length, start + size);
+  if (end < plain.length) end = plain.lastIndexOf(' ', end) > start ? plain.lastIndexOf(' ', end) : end;
+  return `${start > 0 ? '…' : ''}${plain.slice(start, end).trim()}${end < plain.length ? '…' : ''}`;
+}
+
+/**
+ * Search the workspace: titles of courses, materials, sets, sessions, attempts and topics, and the
+ * text of current materials by section, with a snippet and a link to the passage in the reader.
+ * Sections use the same text index as the tutor's retrieval. Archived materials and courses are
+ * left out of section hits. Everything is read in one round trip.
+ */
 export async function search(db: ReadDb, workspaceId: string, query: string) {
   const pattern = `%${query.replace(/[\\%_]/g, '\\$&')}%`;
-  const found = [] as { title: string; category: string; to: string; courseId?: string }[];
-  const courseRows = await db
-    .select({ id: courses.id, title: courses.name })
-    .from(courses)
-    .where(and(eq(courses.workspaceId, workspaceId), ilike(courses.name, pattern)))
-    .orderBy(asc(courses.id))
-    .limit(10);
-  found.push(...courseRows.map(r => ({ title: r.title, category: 'Course', to: `/course/${r.id}` })));
-  const materialRows = await db
-    .select({ id: materials.id, title: materials.title, courseId: materials.courseId })
-    .from(materials)
-    .where(and(eq(materials.workspaceId, workspaceId), ilike(materials.title, pattern)))
-    .orderBy(asc(materials.id))
-    .limit(10);
-  found.push(
-    ...materialRows.map(r => ({
-      title: r.title,
-      courseId: r.courseId,
-      category: 'Material',
-      to: `/materials/${r.id}`,
-    })),
-  );
-  const sets = await db
-    .select({ id: learningSets.id, title: learningSets.name, courseId: learningSets.courseId })
-    .from(learningSets)
-    .where(
-      and(
-        eq(learningSets.workspaceId, workspaceId),
-        eq(learningSets.purpose, 'practice'),
-        ilike(learningSets.name, pattern),
-      ),
-    )
-    .orderBy(asc(learningSets.id))
-    .limit(10);
-  found.push(
-    ...sets.map(r => ({ title: r.title, courseId: r.courseId, category: 'Practice set', to: `/sets/${r.id}` })),
-  );
-  const sessions = await db
-    .select({ id: tutorSessions.id, title: tutorSessions.title, courseId: tutorSessions.courseId })
-    .from(tutorSessions)
-    .where(and(eq(tutorSessions.workspaceId, workspaceId), ilike(tutorSessions.title, pattern)))
-    .orderBy(asc(tutorSessions.id))
-    .limit(10);
-  found.push(
-    ...sessions.map(r => ({ title: r.title, courseId: r.courseId, category: 'Tutor session', to: `/tutor/${r.id}` })),
-  );
-  const attempts = await db
-    .select({
-      id: learningAttempts.id,
-      courseId: learningAttempts.courseId,
-      title: sql<string>`${learningAttempts.snapshot}->>'title'`,
-    })
-    .from(learningAttempts)
-    .where(
-      and(eq(learningAttempts.workspaceId, workspaceId), ilike(sql`${learningAttempts.snapshot}->>'title'`, pattern)),
-    )
-    .orderBy(asc(learningAttempts.id))
-    .limit(10);
-  found.push(
-    ...attempts.map(r => ({ title: r.title, courseId: r.courseId, category: 'Attempt', to: `/attempts/${r.id}` })),
-  );
-  const topicRows = await db
-    .select({ id: topics.id, courseId: topics.courseId, title: topics.title })
-    .from(topics)
-    .where(and(eq(topics.workspaceId, workspaceId), ilike(topics.title, pattern)))
-    .orderBy(asc(topics.id))
-    .limit(10);
-  found.push(
-    ...topicRows.map(r => ({
-      title: r.title,
-      courseId: r.courseId,
+  const tsquery = textQuery(query);
+  const matches = sql`to_tsquery(${searchConfig(detectLanguage(query))}::regconfig, ${tsquery})`;
+  const rank = sql<number>`ts_rank_cd(${knowledgeChunks.search}, ${matches}, 32)`;
+  const r = await reads(db, {
+    courses: db
+      .select({ id: courses.id, title: courses.name })
+      .from(courses)
+      .where(and(eq(courses.workspaceId, workspaceId), ilike(courses.name, pattern)))
+      .orderBy(asc(courses.id))
+      .limit(10),
+    materials: db
+      .select({ id: materials.id, title: materials.title, courseId: materials.courseId })
+      .from(materials)
+      .where(and(eq(materials.workspaceId, workspaceId), ilike(materials.title, pattern)))
+      .orderBy(asc(materials.id))
+      .limit(10),
+    sets: db
+      .select({ id: learningSets.id, title: learningSets.name, courseId: learningSets.courseId })
+      .from(learningSets)
+      .where(
+        and(
+          eq(learningSets.workspaceId, workspaceId),
+          eq(learningSets.purpose, 'practice'),
+          ilike(learningSets.name, pattern),
+        ),
+      )
+      .orderBy(asc(learningSets.id))
+      .limit(10),
+    sessions: db
+      .select({ id: tutorSessions.id, title: tutorSessions.title, courseId: tutorSessions.courseId })
+      .from(tutorSessions)
+      .where(and(eq(tutorSessions.workspaceId, workspaceId), ilike(tutorSessions.title, pattern)))
+      .orderBy(asc(tutorSessions.id))
+      .limit(10),
+    attempts: db
+      .select({
+        id: learningAttempts.id,
+        courseId: learningAttempts.courseId,
+        title: sql<string>`${learningAttempts.snapshot}->>'title'`,
+      })
+      .from(learningAttempts)
+      .where(
+        and(eq(learningAttempts.workspaceId, workspaceId), ilike(sql`${learningAttempts.snapshot}->>'title'`, pattern)),
+      )
+      .orderBy(asc(learningAttempts.id))
+      .limit(10),
+    topics: db
+      .select({ id: topics.id, courseId: topics.courseId, title: topics.title })
+      .from(topics)
+      .where(and(eq(topics.workspaceId, workspaceId), ilike(topics.title, pattern)))
+      .orderBy(asc(topics.id))
+      .limit(10),
+    // Passages of current materials, several per section, so the best one per section can be kept.
+    chunks: db
+      .select({
+        sectionId: knowledgeChunks.sectionId,
+        courseId: knowledgeChunks.courseId,
+        materialId: knowledgeChunks.materialId,
+        versionId: knowledgeChunks.versionId,
+        blockIds: knowledgeChunks.blockIds,
+        heading: knowledgeChunks.heading,
+        text: knowledgeChunks.text,
+        materialTitle: materials.title,
+        rank,
+      })
+      .from(knowledgeChunks)
+      .innerJoin(
+        materials,
+        and(eq(materials.id, knowledgeChunks.materialId), eq(materials.currentVersionId, knowledgeChunks.versionId)),
+      )
+      .innerJoin(courses, eq(courses.id, knowledgeChunks.courseId))
+      .where(
+        and(
+          eq(knowledgeChunks.workspaceId, workspaceId),
+          eq(knowledgeChunks.kind, 'text'),
+          eq(materials.archived, false),
+          eq(courses.archived, false),
+          tsquery ? sql`${knowledgeChunks.search} @@ ${matches}` : sql`false`,
+        ),
+      )
+      .orderBy(sql`${rank} desc`, asc(knowledgeChunks.id))
+      .limit(SECTION_HITS * 4),
+    // Each result names its course, so the same title in two courses can be told apart.
+    names: db.select({ id: courses.id, name: courses.name }).from(courses).where(eq(courses.workspaceId, workspaceId)),
+  });
+  type Found = { title: string; category: string; to: string; courseId?: string; material?: string; snippet?: string };
+  const found: Found[] = [
+    ...r.courses.map(c => ({ title: c.title, category: 'Course', to: `/course/${c.id}` })),
+    ...r.materials.map(m => ({ title: m.title, courseId: m.courseId, category: 'Material', to: `/materials/${m.id}` })),
+    ...r.sets.map(s => ({ title: s.title, courseId: s.courseId, category: 'Practice set', to: `/sets/${s.id}` })),
+    ...r.sessions.map(s => ({ title: s.title, courseId: s.courseId, category: 'Tutor session', to: `/tutor/${s.id}` })),
+    ...r.attempts.map(a => ({ title: a.title, courseId: a.courseId, category: 'Attempt', to: `/attempts/${a.id}` })),
+    ...r.topics.map(t => ({
+      title: t.title,
+      courseId: t.courseId,
       category: 'Topic',
-      to: `/course/${r.courseId}/topics/${r.id}`,
+      to: `/course/${t.courseId}/topics/${t.id}`,
     })),
-  );
-  // Each result names its course, so the same title in two courses can be told apart.
-  const names = new Map(
-    (
-      await db.select({ id: courses.id, name: courses.name }).from(courses).where(eq(courses.workspaceId, workspaceId))
-    ).map(c => [c.id, c.name]),
-  );
+  ];
+  const seen = new Set<string>();
+  for (const c of [...r.chunks].sort((a, b) => b.rank - a.rank)) {
+    if (seen.has(c.sectionId) || seen.size >= SECTION_HITS) continue;
+    seen.add(c.sectionId);
+    const block = bestBlock(c.text, c.blockIds, query);
+    found.push({
+      title: c.heading || c.materialTitle,
+      courseId: c.courseId,
+      category: 'Section',
+      to: `/materials/${c.materialId}/versions/${c.versionId}${block ? `#block-${block}` : ''}`,
+      material: c.materialTitle,
+      snippet: snippet(c.text, query),
+    });
+  }
+  const names = new Map(r.names.map(c => [c.id, c.name]));
   return {
-    results: found.map(({ courseId, ...r }) => ({ ...r, course: courseId ? (names.get(courseId) ?? null) : null })),
+    results: found.map(({ courseId, ...x }) => ({ ...x, course: courseId ? (names.get(courseId) ?? null) : null })),
     limitPerCategory: 10,
   };
 }
