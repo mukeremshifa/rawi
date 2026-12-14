@@ -2,10 +2,10 @@ import { z } from 'zod';
 import { uuid } from './workspace';
 
 /**
- * Essay preparation for an essay assessment: an outline built from the course materials, timed
- * writing rehearsals with the outline beside them, a rubric self-check on each draft, and tutor
- * feedback on one paragraph of a finished draft. Only that feedback sends what the student wrote to
- * a model, and only to routes that keep no copy.
+ * Essay preparation for an essay assessment: the question the student is answering, an outline
+ * built from the course materials, timed writing rehearsals with the outline beside them, a rubric
+ * self-check on each draft, and tutor feedback on one paragraph of a finished draft. What the
+ * student wrote goes to a model only on routes that keep no copy.
  */
 
 /** A passage of the course materials an outline cites, as it read when it was cited. */
@@ -186,6 +186,9 @@ export const outlineWrite = z.strictObject({
   suggested: z.boolean().default(false),
   plannedSessionId,
 });
+/** The essay question the student is answering. An empty one clears it. */
+export const QUESTION_CHARS = 1000;
+export const questionWrite = z.strictObject({ question: line(QUESTION_CHARS) });
 export const suggestInput = z.strictObject({ operationId: uuid });
 export const draftStart = z.strictObject({
   id: uuid,

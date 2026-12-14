@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import type { QueryKey } from '@tanstack/react-query';
+import { useQueryClient, type QueryKey } from '@tanstack/react-query';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { toast } from 'sonner';
 import {
@@ -11,6 +11,7 @@ import {
   PenLineIcon,
   PlusIcon,
   SparklesIcon,
+  PencilIcon,
   TimerIcon,
   Trash2Icon,
   ClipboardCheckIcon,
@@ -20,6 +21,7 @@ import {
   countWords,
   FEEDBACK_WORDS,
   paragraphsOf,
+  QUESTION_CHARS,
   SCORE_LABEL,
   toWorkOn,
   type EssayDraft,
@@ -99,6 +101,8 @@ export function Essay() {
   const planned = params.get('plannedSessionId') ?? undefined;
   const path = `/v1/courses/${courseId}/essays/${assessmentId}`;
   const view = useApi<View>(path);
+  const qc = useQueryClient();
+  const patch = (change: (v: View) => View) => qc.setQueryData<View>(view.key, old => old && change(old));
 
   if (view.isPending) return <PageLoading label="Loading the essay" />;
   if (view.isError || !view.data)
@@ -160,6 +164,23 @@ export function Essay() {
           }
         />
       </div>
+      <QuestionBox
+        view={v}
+        path={path}
+        open={params.has('question')}
+        onSaved={question => patch(x => ({ ...x, question }))}
+        onClose={() => {
+          // A reminder's link opens the box once, so a reload does not open it again.
+          if (params.has('question'))
+            setParams(
+              p => {
+                p.delete('question');
+                return p;
+              },
+              { replace: true },
+            );
+        }}
+      />
       <Steps view={v} step={step} onStep={go} />
       {step === 'outline' && (
         <OutlineStep
@@ -191,6 +212,110 @@ export function Essay() {
         />
       )}
     </Page>
+  );
+}
+
+/**
+ * The question the student is answering, as their course words it. The outline suggestion and the
+ * tutor's feedback work from it. It opens for editing while empty, or when a reminder asks for it.
+ */
+function QuestionBox({
+  view,
+  path,
+  open,
+  onSaved,
+  onClose,
+}: {
+  view: View;
+  path: string;
+  open: boolean;
+  onSaved: (question: string | null) => void;
+  onClose: () => void;
+}) {
+  const saved = view.question ?? '';
+  const [editing, setEditing] = useState(open || !saved);
+  const [text, setText] = useState(saved);
+  const save = useSave();
+  const dirty = editing && text.trim() !== saved;
+  const allow = useUnsentGuard(dirty);
+  const box = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (open) box.current?.scrollIntoView({ block: 'center' });
+  }, [open]);
+  const submit = () =>
+    save.run<{ question: string | null }>(
+      { path: `${path}/question`, method: 'PUT', body: { question: text.trim() } },
+      {
+        id: `question:${crypto.randomUUID()}`,
+        onSuccess: r => {
+          allow();
+          setText(r.question ?? '');
+          setEditing(!r.question);
+          onSaved(r.question);
+          onClose();
+          toast.success(r.question ? 'Question saved' : 'Question removed');
+        },
+      },
+    );
+
+  if (!editing)
+    return (
+      <section ref={box} aria-labelledby="essay-question" className="flex flex-col gap-1 rounded-lg border p-3">
+        <div className="flex items-center gap-tight">
+          <h2 id="essay-question" className="text-muted-foreground text-sm font-medium">
+            Essay question
+          </h2>
+          <Button
+            variant="ghost"
+            size="sm"
+            className="ml-auto"
+            aria-label="Edit the essay question"
+            onClick={() => setEditing(true)}
+          >
+            <PencilIcon />
+            Edit
+          </Button>
+        </div>
+        <p className="text-md whitespace-pre-wrap">{saved}</p>
+      </section>
+    );
+  return (
+    <section ref={box} aria-label="Essay question" className="flex flex-col gap-snug rounded-lg border p-3">
+      <Field
+        label="Essay question"
+        description="The question you are answering, as your course words it. Rawi builds the outline suggestion and the tutor's feedback around it."
+      >
+        <Textarea
+          value={text}
+          rows={2}
+          maxLength={QUESTION_CHARS}
+          placeholder="Paste or type the question you chose"
+          // Focus follows Edit or a reminder's link, never an empty box on a page that just opened.
+          autoFocus={open || !!saved}
+          onChange={e => setText(e.target.value)}
+        />
+      </Field>
+      <div className="flex flex-wrap items-center gap-tight">
+        <span className="ml-auto" />
+        <SaveIndicator status={save.status} dirty={dirty} error={save.error} onRetry={save.retry} />
+        {saved && (
+          <Button
+            variant="ghost"
+            onClick={() => {
+              allow();
+              setText(saved);
+              setEditing(false);
+              onClose();
+            }}
+          >
+            Cancel
+          </Button>
+        )}
+        <Button onClick={submit} disabled={save.busy || !dirty}>
+          Save question
+        </Button>
+      </div>
+    </section>
   );
 }
 
@@ -379,6 +504,9 @@ function OutlineStep({
         <Notice>
           The essay's topics are not recorded, or no reading teaches them yet, so passages come from the whole course.
         </Notice>
+      )}
+      {view.passages.length > 0 && !view.question && (
+        <Notice>Add the essay question above, and the suggestion answers that question.</Notice>
       )}
       {suggest.error && <p className="text-danger-text text-sm">{suggest.error}</p>}
       {note && <Notice>{note}</Notice>}
@@ -580,6 +708,12 @@ function OutlinePanel({ view, onOutline }: { view: View; onOutline: () => void }
   const o = view.outline;
   return (
     <aside aria-label="Your outline" className="flex flex-col gap-snug rounded-lg border p-3">
+      {view.question && (
+        <div className="flex flex-col gap-0.5">
+          <span className="text-muted-foreground text-sm">The question</span>
+          <p className="text-base whitespace-pre-wrap">{view.question}</p>
+        </div>
+      )}
       <h3 className="text-md font-semibold">Your outline</h3>
       {o ? (
         <>
