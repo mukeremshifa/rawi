@@ -52,7 +52,8 @@ export function Landing() {
             </Step>
             <Step n={2} title="Learn with a tutor that cites">
               Ask about any topic. Answers come from your materials and name the passage they rely on. When your
-              materials do not cover a question, the tutor says so.
+              materials do not cover a question, the tutor says so. A topic with no reading yet is explained from
+              general knowledge and labelled that way.
             </Step>
             <Step n={3} title="Follow your study plan">
               Work through your topics in order: read what your materials say about each one, then answer a short quiz.
