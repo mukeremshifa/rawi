@@ -3,11 +3,11 @@ import { z } from 'zod';
 import { transaction } from '../../db/client';
 import { courses, knowledgeChunks, plannerState } from '../../db/schema';
 import { tool, ToolError, type ToolUse } from '../../ai/tools';
-import { addDays, localISO } from '../../../shared/domain/planner';
+import { addDays, daysBetweenDates } from '../../../shared/domain/planner';
 import type { NextMove } from '../../../shared/contracts/tutor';
 import { retrieve, type Passage } from '../knowledge/retrieve';
 import { saveSession } from '../planning';
-import { addCheck, passageBlock, type TutorInput } from './tutor';
+import { addCheck, dayLabel, passageBlock, type TutorInput } from './tutor';
 
 /**
  * The tutor's tools. Each one reuses a service the app already has, and code stays in charge of
@@ -156,32 +156,60 @@ const giveHint = tool({
   },
 });
 
-/** A date as the student reads it, such as Tuesday 16 December. */
-const dayLabel = (date: string) =>
-  new Date(`${date}T12:00:00Z`).toLocaleDateString('en-GB', {
-    weekday: 'long',
-    day: 'numeric',
-    month: 'long',
-    timeZone: 'UTC',
-  });
 const clock = (minutes: number) =>
   `${String(Math.floor(minutes / 60)).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}`;
+
+const WEEKDAYS = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
+/** Days ahead a review may be planned. */
+const REVIEW_DAYS = 30;
+
+/**
+ * The date a review is asked for, worked out by code from the student's today: a date as written,
+ * tomorrow, or a weekday, meaning the next one after today. The model never counts days itself.
+ */
+function reviewDate(day: string, today: string) {
+  const asked = day.trim().toLowerCase();
+  let date: string;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(asked)) {
+    if (Number.isNaN(Date.parse(`${asked}T12:00:00Z`)) || addDays(asked, 0) !== asked)
+      throw new ToolError(`${day} is not a date. Write it as YYYY-MM-DD.`);
+    date = asked;
+  } else if (asked === 'tomorrow') date = addDays(today, 1);
+  else {
+    const weekday = WEEKDAYS.indexOf(asked);
+    if (weekday < 0)
+      throw new ToolError('Give the day as a date such as 2026-12-17, as tomorrow, or as a weekday such as Thursday.');
+    const ahead = (weekday - new Date(`${today}T12:00:00Z`).getUTCDay() + 7) % 7 || 7;
+    date = addDays(today, ahead);
+  }
+  const days = daysBetweenDates(today, date);
+  if (days < 1) throw new ToolError(`${dayLabel(date)} is not after today. Plan the review for a later day.`);
+  if (days > REVIEW_DAYS) throw new ToolError(`Plan the review within ${REVIEW_DAYS} days of today.`);
+  return date;
+}
 
 const scheduleReview = tool({
   name: 'schedule_review',
   description:
-    "Plan a short review of what the student is working on, in their study times, a few days from now. Use it when they ask to come back to something, or when an idea is shaky and worth revisiting. Rawi places it in the student's own study hours.",
-  input: z.object({ inDays: z.number().int().min(1).max(30).describe('Days from today') }),
-  run: async ({ inDays }, { ctx, input }: Use) => {
+    "Plan a short review of what the student is working on, in their study times. Use it when they ask to come back to something, or when an idea is shaky and worth revisiting a few days from now. When the student names a day, pass that day as they said it, such as Thursday, and Rawi works out the date. Rawi places it in the student's own study hours.",
+  input: z.object({
+    day: z
+      .string()
+      .trim()
+      .min(3)
+      .max(20)
+      .describe('A weekday such as Thursday, meaning the next one after today, tomorrow, or a date as YYYY-MM-DD'),
+  }),
+  run: async ({ day }, { ctx, input }: Use) => {
     if (input.effects.done.some(d => d.startsWith('Review planned')))
       throw new ToolError('A review is already planned in this reply.');
+    const date = reviewDate(day, input.today);
     const [planner] = await ctx.db.select().from(plannerState).where(eq(plannerState.workspaceId, ctx.workspaceId));
-    const date = addDays(localISO(new Date(), input.ids.timezone), inDays);
     const availability = planner?.availability;
-    const day = new Date(`${date}T12:00:00Z`).getUTCDay();
+    const weekday = new Date(`${date}T12:00:00Z`).getUTCDay();
     const windows =
       availability?.exceptions.find(e => e.date === date)?.windows ??
-      availability?.windows.filter(w => w.day === day) ??
+      availability?.windows.filter(w => w.day === weekday) ??
       [];
     // Rawi never invents study hours, so without them it says so.
     if (!availability?.windows.length)
