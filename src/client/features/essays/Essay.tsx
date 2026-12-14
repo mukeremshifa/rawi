@@ -86,6 +86,8 @@ const outlineOf = (o: View['outline']): OutlineDraft =>
     : { claim: '', sections: [blankSection()], suggested: false };
 const sameOutline = (a: OutlineDraft, b: OutlineDraft) =>
   JSON.stringify({ c: a.claim, s: a.sections }) === JSON.stringify({ c: b.claim, s: b.sections });
+/** The timer's minutes when no planned session gives them. */
+const DEFAULT_MINUTES = 45;
 /** Seconds left of a timed write, never below zero. */
 const secondsLeft = (d: EssayDraft, now: number) =>
   Math.max(0, Math.round((Date.parse(d.startedAt) + d.minutes * 60_000 - now) / 1000));
@@ -102,7 +104,14 @@ export function Essay() {
   const path = `/v1/courses/${courseId}/essays/${assessmentId}`;
   const view = useApi<View>(path);
   const qc = useQueryClient();
+  // A save returns the saved record, which goes straight into the page so the steps and the result
+  // show it at once. The page is read again behind it for the planned sessions it completed.
   const patch = (change: (v: View) => View) => qc.setQueryData<View>(view.key, old => old && change(old));
+  const putDraft = (d: EssayDraft) =>
+    patch(v => ({
+      ...v,
+      drafts: v.drafts.some(x => x.id === d.id) ? v.drafts.map(x => (x.id === d.id ? d : x)) : [d, ...v.drafts],
+    }));
 
   if (view.isPending) return <PageLoading label="Loading the essay" />;
   if (view.isError || !view.data)
@@ -189,6 +198,7 @@ export function Essay() {
           path={path}
           planned={params.get('step') === 'outline' ? planned : undefined}
           refresh={refresh}
+          onSaved={outline => patch(x => ({ ...x, outline }))}
           onDone={() => go('write')}
         />
       )}
@@ -198,6 +208,11 @@ export function Essay() {
           path={path}
           planned={params.get('step') === 'write' ? planned : undefined}
           refresh={refresh}
+          onDraft={putDraft}
+          onFinished={d => {
+            putDraft(d);
+            review(d.id);
+          }}
           onReview={review}
           onOutline={() => go('outline')}
         />
@@ -208,6 +223,7 @@ export function Essay() {
           planned={params.get('step') === 'check' ? planned : undefined}
           initialDraft={params.get('draft') ?? undefined}
           refresh={refresh}
+          onDraft={putDraft}
           onWrite={() => go('write')}
         />
       )}
@@ -394,12 +410,14 @@ function OutlineStep({
   path,
   planned,
   refresh,
+  onSaved,
   onDone,
 }: {
   view: View;
   path: string;
   planned?: string;
   refresh: QueryKey[];
+  onSaved: (outline: NonNullable<View['outline']>) => void;
   onDone: () => void;
 }) {
   const saved = useMemo(() => outlineOf(view.outline), [view.outline]);
@@ -454,7 +472,7 @@ function OutlineStep({
     );
   };
   const submit = () => {
-    save.run(
+    save.run<NonNullable<View['outline']>>(
       {
         path: `${path}/outline`,
         method: 'PUT',
@@ -472,10 +490,11 @@ function OutlineStep({
       {
         id: `outline:${crypto.randomUUID()}`,
         invalidate: refresh,
-        onSuccess: () => {
+        onSuccess: outline => {
           allow();
           setNote('');
           toast.success('Outline saved');
+          onSaved(outline);
         },
       },
     );
@@ -758,6 +777,8 @@ function WriteStep({
   path,
   planned,
   refresh,
+  onDraft,
+  onFinished,
   onReview,
   onOutline,
 }: {
@@ -765,15 +786,31 @@ function WriteStep({
   path: string;
   planned?: string;
   refresh: QueryKey[];
+  onDraft: (d: EssayDraft) => void;
+  onFinished: (d: EssayDraft) => void;
   onReview: (draftId: string) => void;
   onOutline: () => void;
 }) {
   const open = view.drafts.find(d => !d.finishedAt);
-  const [minutes, setMinutes] = useState<number | null>(45);
+  // Opened from a planned timed write, the timer runs for that session's length.
+  const session = view.sessions.find(s => s.id === planned && s.step === 'write');
+  const [minutes, setMinutes] = useState<number | null>(
+    session ? Math.min(240, Math.max(5, session.durationMinutes)) : DEFAULT_MINUTES,
+  );
   const start = useSave();
   const finished = view.drafts.filter(d => d.finishedAt);
   if (open)
-    return <Writer key={open.id} draft={open} view={view} planned={planned} refresh={refresh} onOutline={onOutline} />;
+    return (
+      <Writer
+        key={open.id}
+        draft={open}
+        view={view}
+        planned={planned}
+        refresh={refresh}
+        onFinished={onFinished}
+        onOutline={onOutline}
+      />
+    );
   return (
     <div className="grid gap-section lg:grid-cols-[minmax(0,1fr)_20rem]">
       <Section
@@ -787,16 +824,16 @@ function WriteStep({
           <Button
             disabled={start.busy || !minutes}
             onClick={() =>
-              start.run(
+              start.run<EssayDraft>(
                 {
                   path: `${path}/drafts`,
                   body: {
                     id: crypto.randomUUID(),
-                    minutes: minutes ?? 45,
+                    minutes: minutes ?? DEFAULT_MINUTES,
                     ...(planned ? { plannedSessionId: planned } : {}),
                   },
                 },
-                { id: `draft:${crypto.randomUUID()}`, invalidate: refresh },
+                { id: `draft:${crypto.randomUUID()}`, invalidate: refresh, onSuccess: onDraft },
               )
             }
           >
@@ -844,12 +881,14 @@ function Writer({
   view,
   planned,
   refresh,
+  onFinished,
   onOutline,
 }: {
   draft: EssayDraft;
   view: View;
   planned?: string;
   refresh: QueryKey[];
+  onFinished: (d: EssayDraft) => void;
   onOutline: () => void;
 }) {
   const [text, setText] = useState(draft.text);
@@ -860,11 +899,11 @@ function Writer({
   const finish = useSave();
   const left = secondsLeft(draft, now);
   const dirty = text !== savedText.current;
-  useUnsentGuard(dirty || !finishing.current);
+  const allow = useUnsentGuard(dirty || !finishing.current);
 
   const sendFinish = (value: string) => {
     finishing.current = true;
-    finish.run(
+    finish.run<EssayDraft>(
       {
         path: `/v1/essay-drafts/${draft.id}`,
         method: 'PUT',
@@ -873,9 +912,11 @@ function Writer({
       {
         id: `finish:${draft.id}`,
         invalidate: refresh,
-        onSuccess: () => {
+        onSuccess: saved => {
           savedText.current = value;
+          allow();
           toast.success('Draft saved. Rate it against the rubric next.');
+          onFinished(saved);
         },
       },
     );
@@ -952,12 +993,14 @@ function CheckStep({
   planned,
   initialDraft,
   refresh,
+  onDraft,
   onWrite,
 }: {
   view: View;
   planned?: string;
   initialDraft?: string;
   refresh: QueryKey[];
+  onDraft: (d: EssayDraft) => void;
   onWrite: () => void;
 }) {
   const finished = view.drafts.filter(d => d.finishedAt);
@@ -982,7 +1025,15 @@ function CheckStep({
   return (
     <div className="grid gap-section lg:grid-cols-[minmax(0,1fr)_22rem]">
       <div className="flex min-w-0 flex-col gap-section">
-        <CheckForm key={draft.id} view={view} draft={draft} planned={planned} refresh={refresh} onWrite={onWrite} />
+        <CheckForm
+          key={draft.id}
+          view={view}
+          draft={draft}
+          planned={planned}
+          refresh={refresh}
+          onSaved={onDraft}
+          onWrite={onWrite}
+        />
         <FeedbackSection
           key={`feedback:${draft.id}`}
           draft={draft}
@@ -990,6 +1041,7 @@ function CheckStep({
           picked={picked}
           onPick={setPicked}
           refresh={refresh}
+          onSaved={onDraft}
         />
       </div>
       <aside
@@ -1042,12 +1094,14 @@ function FeedbackSection({
   picked,
   onPick,
   refresh,
+  onSaved,
 }: {
   draft: EssayDraft;
   paragraphs: string[];
   picked: number | null;
   onPick: (paragraph: number) => void;
   refresh: QueryKey[];
+  onSaved: (d: EssayDraft) => void;
 }) {
   const ask = useSave();
   const [asked, setAsked] = useState<{ paragraph: number; id: string } | null>(null);
@@ -1064,9 +1118,9 @@ function FeedbackSection({
   const request = (paragraph: number) => {
     const id = crypto.randomUUID();
     setAsked({ paragraph, id });
-    ask.run(
+    ask.run<EssayDraft>(
       { path: `/v1/essay-drafts/${draft.id}/feedback`, body: { operationId: id, paragraph } },
-      { id: `feedback:${id}`, invalidate: refresh },
+      { id: `feedback:${id}`, invalidate: refresh, onSuccess: onSaved },
     );
   };
   if (!paragraphs.length) return null;
@@ -1259,12 +1313,14 @@ function CheckForm({
   draft,
   planned,
   refresh,
+  onSaved,
   onWrite,
 }: {
   view: View;
   draft: EssayDraft;
   planned?: string;
   refresh: QueryKey[];
+  onSaved: (d: EssayDraft) => void;
   onWrite: () => void;
 }) {
   const [editing, setEditing] = useState(!draft.check);
@@ -1375,7 +1431,7 @@ function CheckForm({
         <Button
           disabled={!complete || save.busy}
           onClick={() =>
-            save.run(
+            save.run<EssayDraft>(
               {
                 path: `/v1/essay-drafts/${draft.id}/check`,
                 method: 'PUT',
@@ -1389,8 +1445,9 @@ function CheckForm({
               {
                 id: `check:${crypto.randomUUID()}`,
                 invalidate: refresh,
-                onSuccess: () => {
+                onSuccess: saved => {
                   allow();
+                  onSaved(saved);
                   setEditing(false);
                 },
               },
