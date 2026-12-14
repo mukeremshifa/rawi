@@ -919,7 +919,8 @@ const clock = (minutes: number) =>
 /**
  * Place the essay's steps still to do in the student's study times before it is due: the outline
  * first, the timed write on a later day when there is one, and the self-check after the write. A
- * step already done, or still planned from today on, is left as it is. Rawi never invents hours.
+ * step already done, or still planned from today on, is left as it is. A self-check of the latest
+ * draft that rated a criterion Not yet asks for another write and check. Rawi never invents hours.
  */
 export async function planEssay(db: SocketDb, workspaceId: string, courseId: string, assessmentId: string) {
   return transaction(db, async tx => {
@@ -944,17 +945,24 @@ export async function planEssay(db: SocketDb, workspaceId: string, courseId: str
       tx
         .select({ finishedAt: essayDrafts.finishedAt, check: essayDrafts.check })
         .from(essayDrafts)
-        .where(and(eq(essayDrafts.workspaceId, workspaceId), eq(essayDrafts.assessmentId, assessmentId))),
+        .where(and(eq(essayDrafts.workspaceId, workspaceId), eq(essayDrafts.assessmentId, assessmentId)))
+        .orderBy(desc(essayDrafts.startedAt)),
       tx
         .select({ content: plannedSessions.content })
         .from(plannedSessions)
         .where(and(eq(plannedSessions.workspaceId, workspaceId), gte(plannedSessions.date, now.date))),
     ]);
-    const finished = drafts.filter(d => d.finishedAt);
+    const latest = drafts.find(d => d.finishedAt);
+    // Criteria the latest draft's self-check rated Not yet, which another round works on.
+    const weak = latest?.check
+      ? latest.check.ratings.flatMap(r =>
+          r.score === 1 ? (latest.check!.rubric.find(c => c.id === r.criterionId)?.title ?? []) : [],
+        )
+      : [];
     const done: Record<EssayStep, boolean> = {
       outline: outline.length > 0,
-      write: finished.length > 0,
-      check: finished.some(d => d.check),
+      write: !!latest && !weak.length,
+      check: !!latest?.check && !weak.length,
     };
     const busy = sessions.map(s => s.content).filter(s => s.status !== 'skipped');
     const planned = (step: EssayStep) =>
@@ -1003,7 +1011,10 @@ export async function planEssay(db: SocketDb, workspaceId: string, courseId: str
         assessmentId,
         link: { kind: 'essay', assessmentId, step },
         status: 'planned',
-        reason: `${a.title} is due on ${dayName(assessment.date)}. Rawi planned ${STEP_WORDS[step]} for it in your study time.`,
+        reason:
+          step === 'write' && weak.length
+            ? `${a.title} is due on ${dayName(assessment.date)}. Your last self-check rated these Not yet: ${weak.join(', ')}. Rawi planned another timed write to work on them.`
+            : `${a.title} is due on ${dayName(assessment.date)}. Rawi planned ${STEP_WORDS[step]} for it in your study time.`,
         createdAt: new Date().toISOString(),
       });
       after = { date: spot.date, minutes: spot.start + spot.length };
