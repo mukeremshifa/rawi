@@ -427,7 +427,25 @@ export async function applyAssessments(
   for (const p of proposed) {
     const existing = rows.find(r => normalTitle(r.content.title) === normalTitle(p.title));
     seen.add(existing?.id ?? '');
-    if (existing?.edited) continue;
+    if (existing?.edited) {
+      // The student's own entry for an assessment the syllabus lists, such as an essay dated during
+      // setup before the syllabus was read. It stays one assessment: the student's title, kind and
+      // date stand, and the syllabus fills in only what they left out.
+      const c = existing.content;
+      const content: PlannedAssessment = {
+        ...c,
+        topicIds: c.topicIds.length ? c.topicIds : p.topicIds,
+        ...(c.weightPercent === undefined && p.weight !== null ? { weightPercent: p.weight } : {}),
+        rubric: c.rubric?.length ? c.rubric : p.rubric?.length ? p.rubric : undefined,
+      };
+      if (JSON.stringify(content) === JSON.stringify(c) && existing.source) continue;
+      await tx
+        .update(assessments)
+        .set({ content, source: existing.source ?? p.source, revision: existing.revision + 1 })
+        .where(eq(assessments.id, existing.id));
+      written++;
+      continue;
+    }
     const id = existing?.id ?? crypto.randomUUID();
     const content: PlannedAssessment = {
       ...existing?.content,

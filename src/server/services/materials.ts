@@ -311,6 +311,19 @@ export async function createMaterial(
   return transaction(db, async tx => {
     await lockCourse(tx, workspaceId, courseId);
     const { text, format, ...fields } = input;
+    // Pasted syllabus text fills the course's empty syllabus slot, as an uploaded file does, and is read the same way.
+    if (fields.kind === 'syllabus') {
+      const [course] = await tx
+        .select({ syllabus: courses.syllabusMaterialId })
+        .from(courses)
+        .where(and(eq(courses.workspaceId, workspaceId), eq(courses.id, courseId)));
+      if (course?.syllabus && course.syllabus !== input.id)
+        throw new ApiError(
+          409,
+          'syllabus_exists',
+          'This course already has a syllabus. Add a new one on the course page, as a new version of it.',
+        );
+    }
     const [inserted] = await tx
       .insert(materials)
       .values({ ...fields, workspaceId, courseId, createFingerprint: fingerprint })
@@ -321,6 +334,12 @@ export async function createMaterial(
     if (row.createFingerprint !== fingerprint)
       throw new ApiError(409, 'create_conflict', 'This request ID was used with different content.');
     if (inserted) {
+      // Before the version, so the version's read finds the material in the syllabus slot.
+      if (row.kind === 'syllabus')
+        await tx
+          .update(courses)
+          .set({ syllabusMaterialId: row.id, updatedAt: new Date() })
+          .where(and(eq(courses.workspaceId, workspaceId), eq(courses.id, courseId)));
       await publishVersion(tx, row, {
         requestId: input.id,
         fingerprint,

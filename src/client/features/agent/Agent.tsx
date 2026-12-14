@@ -334,7 +334,10 @@ function Goals({
                     {courseName(g.courseId) || 'Course'}
                   </Link>
                   {g.date ? ` · ${formatDate(`${g.date}T12:00:00`)}` : ''}
-                  {g.source === 'syllabus' ? ' · From the syllabus' : ''}
+                  {/* Rawi's goals carry source 'syllabus'. Only one for an assessment the syllabus lists says so. */}
+                  {g.source === 'syllabus' && planner?.assessments.some(a => a.id === g.assessmentId && a.source)
+                    ? ' · From the syllabus'
+                    : ''}
                 </span>
                 <div className="-ml-2 flex gap-1">
                   {planner?.assessments.some(a => a.id === g.assessmentId && a.type === 'essay') && (
