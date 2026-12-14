@@ -77,11 +77,16 @@ export async function ranked(db: Db, session: Session, known: Known = {}): Promi
       .sort((a, b) => rank(a.r) - rank(b.r) || a.i - b.i)
       .map(x => x.r),
     today,
+    uncovered: !!session.scopeId && !sections.length,
   };
 }
 
-/** The session's sections ranked. Work it out once per request and pass it on. */
-export type Ranking = { list: Ranked[]; today: string };
+/**
+ * The session's sections ranked. Work it out once per request and pass it on. `uncovered` is a
+ * scope with no section to work through, such as a topic from a syllabus with no reading yet, or one
+ * a reading only mentions in passing.
+ */
+export type Ranking = { list: Ranked[]; today: string; uncovered: boolean };
 /** What a caller already read, so ranking does not read it again. */
 export type Known = { scope?: typeof scopes.$inferSelect; timezone?: string };
 
@@ -110,9 +115,9 @@ export async function nextMove(
   turns?: Awaited<ReturnType<typeof recentTurns>>,
 ): Promise<NextMove | null> {
   if (session.endedAt || session.archived) return null;
-  const { list } = ranking ?? (await ranked(db, session));
+  const { list, uncovered } = ranking ?? (await ranked(db, session));
   const recent = turns ?? (await recentTurns(db, session.workspaceId, session.id));
-  if (!list.length) return null;
+  if (!list.length) return uncovered ? starterMove(session, recent) : null;
   const posed = recent.findIndex(m => m.provenance?.check);
   const check = posed === -1 ? null : await latestCheck(db, session.id, recent[0]!.ordinal);
   // A question waiting for an answer is the next step itself.
@@ -160,11 +165,44 @@ export async function nextMove(
     : { label: 'Ask me a question', text: 'Ask me a question.', action: 'check' };
 }
 
+/** Explanations and questions in a session on a topic no reading teaches, before the guide suggests wrapping up. */
+const STARTER_CHECKS = 3;
+
+/**
+ * The next step on a topic no reading teaches yet. With no section to work through there is no learner model to
+ * follow, so the steps go round: explain, give an example, ask a question, then the next idea once
+ * the student has answered. The step the tutor offered with its last reply comes first.
+ */
+function starterMove(session: Session, recent: Awaited<ReturnType<typeof recentTurns>>): NextMove | null {
+  const offered = recent[0]?.role === 'tutor' ? recent[0].provenance?.next : undefined;
+  if (offered && ('end' in offered || !offered.focus)) return offered;
+  const steps = recent
+    .filter(m => m.role === 'student')
+    .map(m => (m.step as { action?: string } | null)?.action ?? 'message');
+  if (steps.filter(a => a === 'check').length >= STARTER_CHECKS) return { label: 'Wrap up the session', end: true };
+  const topic = session.topicLabel || session.title;
+  if (!steps.length)
+    return { label: 'Explain the main ideas', text: `Explain the main ideas of "${topic}".`, action: 'explain' };
+  // A question the tutor just asked is answered in the box below, so no step is offered until then.
+  if (steps[0] === 'check') return null;
+  if (steps[0] === 'explain') return { label: 'Give me an example', text: 'Give me an example.', action: 'example' };
+  if (steps[0] === 'example') return { label: 'Ask me a question', text: 'Ask me a question.', action: 'check' };
+  return { label: 'Explain the next idea', text: 'Explain the next idea.', action: 'explain' };
+}
+
 /**
  * The first message of a guided session: what the session will work on and why, from the learner
- * model. Written by code, so it costs nothing and says only what the marks show.
+ * model. Written by code, so it costs nothing and says only what the marks show. On a topic no
+ * reading teaches yet, it says the tutor explains from general knowledge until the reading arrives.
  */
-export function opening({ list }: Ranking, focus: string) {
+export function opening({ list, uncovered }: Ranking, focus: string) {
+  if (uncovered && !list.length)
+    return [
+      `Today we will work on ${focus}.`,
+      'Your materials do not teach it yet, so I explain it from general knowledge where they say nothing, and each reply is labelled with where it comes from.',
+      'Add the reading that covers it to your materials and later answers come from it.',
+      'Take each step with the button below the conversation, or ask me anything at any point.',
+    ].join(' ');
   const due = list.filter(r => r.due).length,
     shaky = list.filter(r => r.state.mastery.level === 'shaky');
   const fresh = list.filter(r => r.state.mastery.level === 'not-checked');
