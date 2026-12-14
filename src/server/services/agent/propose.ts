@@ -382,7 +382,7 @@ const PROPOSALS: Tool<ProposeInput>[] = [
   tool({
     name: 'update_tutor_notes',
     description:
-      "Add one line to the course's notes for the tutor, which it reads before every session, such as what an assessment asks for. One line a course a week.",
+      "Add one line to the course's notes for the tutor, which it reads before every session, such as what an assessment asks for. Keep only what the course, the student's marked answers or their replies show. Do not guess at feelings or ability, and never say what the student needs without evidence of it. One line a course a week.",
     input: z.object({ course, line: words(240).describe('The line, addressed to the tutor'), reason }),
     run: async ({ course, line, reason }, use: ToolUse<ProposeInput>) => {
       const c = find(use.input.refs.course, course, 'course', 'c1')!;
