@@ -401,7 +401,9 @@ try {
     if (dump)
       writeFileSync(
         dump,
-        rows.map(r => `## ${r.case} (${r.kind}) ${r.pass ? 'pass' : 'FAIL'} ${r.error}\n${r.body}\n`).join('\n'),
+        rows
+          .map(r => `## ${r.case} (${r.kind}) ${r.pass ? 'pass' : 'FAIL'} ${r.grounding ?? ''} ${r.error}\n${r.body}\n`)
+          .join('\n'),
       );
     const written = rows.filter(r => !r.noCall);
     out.tutor = {
