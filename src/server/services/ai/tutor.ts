@@ -56,7 +56,7 @@ import type { NextMove } from '../../../shared/contracts/tutor';
 import { TUTOR_TOOLS } from './tutor-tools';
 import type { ToolRecord } from '../../ai/tools';
 
-export const TUTOR_PROMPT_VERSION = 'tutor-v10';
+export const TUTOR_PROMPT_VERSION = 'tutor-v11';
 /** Turns sent verbatim. Older turns travel as a short summary. */
 const RECENT_TURNS = 6;
 /** Characters of scope digest, prerequisite context and learner state. Passages have their own budget. */
@@ -118,6 +118,8 @@ export interface TutorInput {
    * The tutor teaches it from general knowledge, and the reply is labelled as not from the materials.
    */
   uncovered: boolean;
+  /** Today's date in the student's time zone, so the tutor can name days and plan a review on the right one. */
+  today: string;
   /** For the tools, not the prompt. */
   ids: { sessionId: string; courseId: string; topicId: string | null; sectionIds: string[]; timezone: string };
   /** The course's current sections, for tools that name one by heading. */
@@ -131,6 +133,15 @@ export interface TutorInput {
   }[];
   effects: TurnEffects;
 }
+
+/** A date as the student reads it, such as Tuesday 16 December. */
+export const dayLabel = (date: string) =>
+  new Date(`${date}T12:00:00Z`).toLocaleDateString('en-GB', {
+    weekday: 'long',
+    day: 'numeric',
+    month: 'long',
+    timeZone: 'UTC',
+  });
 
 const STAGE_NOTE: Record<TutorStage, string> = {
   orient: 'Find out what the student already knows about it.',
@@ -265,6 +276,8 @@ export const tutorTask: Task<TutorInput, string> = {
       i.learner
         ? `From the student's marked answers: ${escapeTags(i.learner)} Answer the student's message first. Use this only to choose a follow-up question or what to check next, starting from shaky sections and weak foundations. Do not mention levels or scores unless asked.`
         : '',
+      // Uncached, after the stable prefix, so a session that runs past midnight sees the new day.
+      `Today is ${dayLabel(i.today)} ${i.today.slice(0, 4)} for the student.`,
       `Current stage: ${i.stage}. ${STAGE_NOTE[i.stage]}`,
       `Instruction for this turn: ${ACTION_NOTE[i.action]}${i.note ? ` ${i.note}` : ''}`,
       // Earlier turns are in English, so the language is restated beside the message, or the reply follows them.
@@ -973,7 +986,8 @@ export async function prepare(
     const t = tracked.find(same(s));
     return t ? t.heading || t.title : (required.find(same(s))?.heading ?? '');
   };
-  const learner = learnerLine(state, foundations, heading, localISO(new Date(), timezone));
+  const today = localISO(new Date(), timezone);
+  const learner = learnerLine(state, foundations, heading, today);
   const stage = nextStage(
     session.stage,
     stageFrom({ studentTurns: Math.max(0, (sessionTurns[0]?.n ?? 1) - 1), attempts, misses, ended: false }),
@@ -1003,6 +1017,7 @@ export async function prepare(
     ...(replyIn ? { replyIn } : {}),
     // A scope no current section belongs to, such as a topic from a syllabus with no reading yet.
     uncovered,
+    today,
     ids: {
       sessionId,
       courseId: session.courseId,
