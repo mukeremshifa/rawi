@@ -211,6 +211,8 @@ export function Home() {
   const row = data.data;
   const planned = row.sessions.filter(s => s.status === 'planned');
   const next = row.suggestions[0];
+  // Today's sessions are listed under Today already, so they are not offered again below it.
+  const more = row.suggestions.slice(1).filter(s => !s.sessionId || !row.sessions.some(x => x.id === s.sessionId));
   const started = row.attempts.length > 0;
   const date = new Date(`${row.today}T12:00:00`).toLocaleDateString(undefined, {
     weekday: 'long',
@@ -300,11 +302,11 @@ export function Home() {
               />
             </Section>
           )}
-          {row.suggestions.length > 1 && (
+          {more.length > 0 && (
             <Section title="Also worth doing">
               <ShortList
                 empty=""
-                items={row.suggestions.slice(1, 5).map(s => ({
+                items={more.slice(0, 4).map(s => ({
                   key: s.id,
                   to: s.to,
                   title: s.title,

@@ -12,11 +12,19 @@ import type {
   UnscheduledWork,
   Weekday,
   ReviewDue,
+  SessionLink,
   TopicMastery,
 } from './types';
 import type { MasteryLevel } from './mastery';
 import { reviewReason } from './progress';
-import { NO_CONTENT_REASON, bestActivity, substitutionNote, topicCapabilities } from './capabilities';
+import {
+  GENERAL_TUTOR_NOTE,
+  NO_CONTENT_REASON,
+  bestActivity,
+  canRehearse,
+  substitutionNote,
+  topicCapabilities,
+} from './capabilities';
 
 /**
  * The local study planner.
@@ -128,6 +136,34 @@ export function formatMinutes(minutes: number): string {
   const h = Math.floor(minutes / 60);
   const m = minutes % 60;
   return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+}
+
+/**
+ * Where a planned session opens: its activity, carrying the session's id so that finishing the
+ * activity completes the session. Reading one topic opens its page, and a tutor session on one
+ * topic opens with that topic chosen. Home's Start and the planner's Open both lead here.
+ */
+export function sessionTarget(s: {
+  id: string;
+  courseId: string;
+  activity: SessionActivity;
+  topicIds?: string[];
+  link?: SessionLink;
+}): string {
+  const course = `/course/${s.courseId}`;
+  if (s.link?.kind === 'essay')
+    return `${course}/essays/${s.link.assessmentId}?step=${s.link.step}&plannedSessionId=${s.id}`;
+  if (s.activity === 'read' && s.topicIds?.length === 1) return `${course}/topics/${s.topicIds[0]}`;
+  const tool =
+    s.activity === 'exam'
+      ? 'exams'
+      : s.activity === 'read'
+        ? 'materials'
+        : s.activity === 'tutor'
+          ? 'tutor'
+          : 'practice';
+  const topic = s.activity === 'tutor' && s.topicIds?.length === 1 ? `topicId=${s.topicIds[0]}&` : '';
+  return `${course}/${tool}?${topic}plannedSessionId=${s.id}`;
 }
 
 /* ── Availability ─────────────────────────────────────────────────────── */
@@ -452,7 +488,9 @@ function candidates(input: PlanInputs): Candidate[] {
         } ${topic.title}`,
         activity,
         minutes: sessionMinutes,
-        reason: `${evidenceClause}${assessmentClause}${substitutionNote(preferred, activity)}`,
+        reason: `${evidenceClause}${assessmentClause}${substitutionNote(preferred, activity)}${
+          activity === 'tutor' && !capabilities.read ? GENERAL_TUTOR_NOTE : ''
+        }`,
         weight,
         ...(covering
           ? {
@@ -489,8 +527,9 @@ function candidates(input: PlanInputs): Candidate[] {
     }
 
     /* A timed rehearsal, when an assessment is close enough for pace to
-       matter more than coverage. */
-    const soon = upcoming[0];
+       matter more than coverage. Only one a paper can rehearse: an essay has
+       its own timed write, and a course with nothing readable has no paper. */
+    const soon = upcoming.find(a => canRehearse(a, courseMaterials));
     if (soon) {
       const daysAway = daysBetweenDates(today, soon.date);
       if (daysAway <= 14) {

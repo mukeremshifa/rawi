@@ -16,7 +16,14 @@ import type {
 import type { MasteryLevel } from './mastery';
 import { formatMinutes, gradeWeight, levelOf, localISO, MASTERY_REASON } from './planner';
 import { isDated } from './types';
-import { NO_CONTENT_REASON, bestActivity, substitutionNote, topicCapabilities } from './capabilities';
+import {
+  GENERAL_TUTOR_NOTE,
+  NO_CONTENT_REASON,
+  bestActivity,
+  canRehearse,
+  substitutionNote,
+  topicCapabilities,
+} from './capabilities';
 
 /**
  * Everything derived from the attempt log.
@@ -420,7 +427,8 @@ export function buildPlan(input: PlanInput): PlannedSuggestion[] {
         80,
       ),
     );
-  } else if (attempts.length === 0 && active.length > 0) {
+  } else if (attempts.length === 0 && active.length > 0 && !todaysSessions.some(s => s.status === 'planned')) {
+    // Sessions planned for today already say where to start.
     const course = active[0]!;
     /* The first thing a student is sent to has to work. A topic with questions
        but no material would open a tutor session with nothing to teach from, which
@@ -626,7 +634,9 @@ export function buildPlan(input: PlanInput): PlannedSuggestion[] {
               ? 'Review'
               : 'Practise'
       } ${topic.title}`,
-      reason: `${reason}${substitutionNote(preferredActivity, chosen)}`,
+      reason: `${reason}${substitutionNote(preferredActivity, chosen)}${
+        chosen === 'tutor' && !capabilities.read ? GENERAL_TUTOR_NOTE : ''
+      }`,
       minutes: chosen === 'tutor' ? 25 : 15,
       topicId: topic.id,
       kind:
@@ -641,9 +651,9 @@ export function buildPlan(input: PlanInput): PlannedSuggestion[] {
     });
   }
 
-  /* 8 — A rehearsal, when an assessment is close enough for pace to matter. */
+  /* 8 — A rehearsal, when an assessment is close enough for pace to matter, and a paper can rehearse it. */
   const soon = nextAssessment(
-    assessments.filter(a => active.some(c => c.id === a.courseId)),
+    assessments.filter(a => active.some(c => c.id === a.courseId) && canRehearse(a, allMaterials)),
     now,
     input.timezone,
   );
