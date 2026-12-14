@@ -1,0 +1,1 @@
+ALTER TABLE "essay_drafts" ADD COLUMN "feedback" jsonb DEFAULT '[]'::jsonb NOT NULL;

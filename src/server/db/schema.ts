@@ -32,7 +32,7 @@ import type { ExamConfig } from '../../shared/domain/types';
 import type { ExamRuntime } from '../../shared/contracts/exams';
 import type { Availability, PlannedAssessment, PlannedSession, PlanProposal, CheckIn } from '../../shared/domain/types';
 import type { TutorSession, TutorMessage, TutorMessageProvenance } from '../../shared/contracts/tutor';
-import type { EssayCheck, EssayOutline } from '../../shared/contracts/essays';
+import type { EssayCheck, EssayFeedback, EssayOutline } from '../../shared/contracts/essays';
 import type {
   BlockType,
   Citation,
@@ -1430,6 +1430,7 @@ export const essayDrafts = pgTable(
     startedAt: timestamp('started_at', { withTimezone: true }).defaultNow().notNull(),
     finishedAt: timestamp('finished_at', { withTimezone: true }),
     check: jsonb('check').$type<EssayCheck>(),
+    feedback: jsonb('feedback').$type<EssayFeedback[]>().notNull().default([]),
     revision: integer('revision').notNull().default(1),
     ...timestamps(),
   },

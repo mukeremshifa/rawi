@@ -21,7 +21,14 @@ const costly = [
   /^\/api\/v1\/runs\/[^/]+\/submit$/,
   /^\/api\/v1\/tutor\/[^/]+\/(ask|reply)$/,
   /^\/api\/v1\/courses\/[^/]+\/essays\/[^/]+\/suggestion$/,
+  /^\/api\/v1\/essay-drafts\/[^/]+\/feedback$/,
 ];
+
+/**
+ * Tutor feedback asked for on one draft, counting asks again on the same paragraph. A draft is one
+ * rehearsal, and this is several times what a student reworking it paragraph by paragraph asks for.
+ */
+export const FEEDBACK_PER_DRAFT = 20;
 export const isCostly = (method: string, path: string) => method === 'POST' && costly.some(p => p.test(path));
 
 /** The caller's address as Cloudflare saw it. Local development has none, so it shares one key. */
