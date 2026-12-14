@@ -1,7 +1,7 @@
 import { and, asc, desc, eq, inArray, isNull, ne, sql } from 'drizzle-orm';
 import type { z } from 'zod';
 import type { Attempt, StudyMaterial, StudyTopic } from '../../shared/domain/types';
-import { planWeek, replacedByPlan, addDays } from '../../shared/domain/planner';
+import { planWeek, replacedByPlan, addDays, sessionTarget } from '../../shared/domain/planner';
 import { deriveAllEvidence, recurringMistakes, buildPlan } from '../../shared/domain/progress';
 import { reviewsFrom, topicMasteryFrom, topicMasteryReads } from './questions/results';
 import { reads, type Rows, type Select } from '../db/reads';
@@ -534,7 +534,8 @@ export async function progress(db: SocketDb, workspaceId: string) {
   const unlinked = [...unlinkedRows.values()];
   const suggestions = buildPlan({
     ...data,
-    todaysSessions: data.sessions.filter(s => s.date === now.date),
+    // In the order of the day, so steps planned in sequence, such as an essay's, come up in turn.
+    todaysSessions: data.sessions.filter(s => s.date === now.date).sort((a, b) => a.startMinutes - b.startMinutes),
     nextSession: data.sessions
       .filter(s => s.date > now.date && s.status === 'planned')
       .sort((a, b) => a.date.localeCompare(b.date) || a.startMinutes - b.startMinutes)[0],
@@ -543,9 +544,11 @@ export async function progress(db: SocketDb, workspaceId: string) {
     // A tutor suggestion opens a new session on its topic. Whether replies are available is the tutor page's to say.
     const course = `/course/${s.courseId}`,
       topic = s.topicId ? `?topicId=${s.topicId}` : '';
+    // A planned session opens its activity, as the planner's Open does, so Start needs no second click.
     // Reading, practice and review on one topic all start from its page on the study plan.
-    const to = s.sessionId
-      ? `/planner?session=${s.sessionId}`
+    const session = s.sessionId ? data.sessions.find(x => x.id === s.sessionId) : undefined;
+    const to = session
+      ? sessionTarget(session)
       : s.kind === 'exam'
         ? `${course}/exams`
         : s.kind === 'tutor'

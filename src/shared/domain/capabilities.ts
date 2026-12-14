@@ -1,4 +1,4 @@
-import type { ActivityType, StudyMaterial, SessionActivity, StudyTopic } from './types';
+import type { ActivityType, AssessmentType, StudyMaterial, SessionActivity, StudyTopic } from './types';
 
 /** Material whose current version converted to readable blocks. */
 export function isUsableMaterial(material: StudyMaterial): boolean {
@@ -19,10 +19,12 @@ export function materialsForTopic(topic: StudyTopic, materials: StudyMaterial[])
  * student do the thing about to be suggested". A flashcard round for a topic
  * with no definitions would be an entry with no action behind it.
  *
- * The tutor can talk about anything, but it can only
- * *teach from the course* when there is readable material that relates to the
- * topic. That is the test, and a placeholder for a file Rawi could not read
- * does not count.
+ * The tutor teaches from the course when there is readable material that
+ * relates to the topic, and a placeholder for a file Rawi could not read does
+ * not count. A topic no reading covers yet, such as one read from a syllabus
+ * alone, it teaches from general knowledge and marks the reply as not from the
+ * student's materials, so the tutor is always possible. Reading and practice
+ * still need the material.
  *
  * So capability is computed per topic, per activity, from the content that is
  * actually there, and the planners choose from what comes back rather than
@@ -37,7 +39,7 @@ export function materialsForTopic(topic: StudyTopic, materials: StudyMaterial[])
  */
 
 export interface TopicCapabilities {
-  /** Readable course material relates to this topic, so the tutor can teach it. */
+  /** The tutor can teach it: from the readable material when `read`, from general knowledge otherwise. */
   tutor: boolean;
   /** A readable material in this course is linked to the topic. */
   read: boolean;
@@ -56,7 +58,29 @@ const ALL_ACTIVITIES: ActivityType[] = ['quiz', 'flashcards', 'self-check'];
  */
 export function topicCapabilities(topic: StudyTopic, materials: StudyMaterial[]): TopicCapabilities {
   const readable = materialsForTopic(topic, materials).length > 0;
-  return { tutor: readable, read: readable, activities: readable ? ALL_ACTIVITIES : [], anyQuestion: readable };
+  return { tutor: true, read: readable, activities: readable ? ALL_ACTIVITIES : [], anyQuestion: readable };
+}
+
+/** Said of a tutor session on a topic no reading covers, so the student knows where its teaching comes from. */
+export const GENERAL_TUTOR_NOTE =
+  ' No reading covers this topic yet, so the tutor teaches it from general knowledge, marked as not from your materials. Add the reading to learn it from your course.';
+
+/**
+ * Whether a timed paper can rehearse an assessment. An essay or a presentation is not a paper of
+ * questions: it is prepared in its own steps. A paper is drawn from the course's readable sections,
+ * from the assessment's topics when it names them, so without those there is nothing to sit.
+ */
+export function canRehearse(
+  assessment: { courseId: string; type: AssessmentType; topicIds: string[] },
+  materials: StudyMaterial[],
+): boolean {
+  if (assessment.type === 'essay' || assessment.type === 'presentation') return false;
+  return materials.some(
+    m =>
+      m.courseId === assessment.courseId &&
+      isUsableMaterial(m) &&
+      (!assessment.topicIds.length || m.topicIds.some(t => assessment.topicIds.includes(t))),
+  );
 }
 
 /**

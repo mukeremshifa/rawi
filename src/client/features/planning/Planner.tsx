@@ -17,6 +17,7 @@ import {
   addDays,
   formatMinutes as clock,
   replacedByPlan,
+  sessionTarget,
   weekDates,
   weekStart,
   windowsForDate,
@@ -68,19 +69,6 @@ type SessionDraft = {
 type AssessmentDraft = Omit<PlannedAssessment, 'id' | 'createdAt'> & { id: string | null };
 const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 const HOUR_MIN = 44;
-/** Reading one topic opens its page. Other sessions open their tool, which records the session. */
-const activityTarget = (s: {
-  courseId: string;
-  activity: SessionActivity;
-  id: string;
-  topicIds?: string[];
-  link?: PlannedSession['link'];
-}) =>
-  s.link?.kind === 'essay'
-    ? `/course/${s.courseId}/essays/${s.link.assessmentId}?step=${s.link.step}&plannedSessionId=${s.id}`
-    : s.activity === 'read' && s.topicIds?.length === 1
-      ? `/course/${s.courseId}/topics/${s.topicIds[0]}`
-      : `/course/${s.courseId}/${s.activity === 'exam' ? 'exams' : s.activity === 'read' ? 'materials' : s.activity === 'tutor' ? 'tutor' : 'practice'}?plannedSessionId=${s.id}`;
 const dayLabel = (iso: string, opts: Intl.DateTimeFormatOptions) =>
   new Date(`${iso}T12:00:00`).toLocaleDateString(undefined, opts);
 const invalidate = [keys.planner, keys.progress, keys.notifications];
@@ -804,7 +792,7 @@ function SessionSheet({
         <SheetBody>
           {s.id && (
             <Button asChild variant="secondary" className="self-start">
-              <Link to={activityTarget({ ...s, id: s.id })}>Open {ACTIVITY_LABEL[s.activity].toLowerCase()}</Link>
+              <Link to={sessionTarget({ ...s, id: s.id })}>Open {ACTIVITY_LABEL[s.activity].toLowerCase()}</Link>
             </Button>
           )}
           <fieldset disabled={!editable || save.busy} className="flex flex-col gap-base">
