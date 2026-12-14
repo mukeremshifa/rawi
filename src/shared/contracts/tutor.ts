@@ -50,7 +50,7 @@ export type NextMove =
   | {
       label: string;
       text: string;
-      action: 'check' | 'discuss' | 'explain';
+      action: 'check' | 'discuss' | 'explain' | 'example';
       focus?: { materialId: string; key: string };
     }
   | { label: string; end: true };

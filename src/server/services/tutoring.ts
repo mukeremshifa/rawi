@@ -272,11 +272,11 @@ export async function createSession(
       .onConflictDoNothing()
       .returning();
     if (!saved) throw notFound();
-    // A guided, topic or section session opens with what it will work on, written by code. One that
-    // reviews a saved answer starts from that answer instead. The ranking written into the opening is
-    // the one the first step comes from.
+    // A guided, topic or section session opens with what it will work on, written by code, and so
+    // does one on a topic no reading teaches yet. One that reviews a saved answer starts from that
+    // answer instead. The ranking written into the opening is the one the first step comes from.
     const ranking = input.guided || (!review && (topicId || input.source)) ? await ranked(tx, saved) : undefined;
-    if (ranking && (input.guided || ranking.list.length))
+    if (ranking && (input.guided || ranking.list.length || ranking.uncovered))
       await tx.insert(tutorMessages).values({
         id: crypto.randomUUID(),
         workspaceId,

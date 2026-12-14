@@ -210,8 +210,8 @@ export const tutorTask: Task<TutorInput, string> = {
       'Teach through short turns: explain, give examples, offer hints and check understanding. Adapt to what the student actually says.',
       'Rules:',
       '1. When a statement relies on a passage, cite it straight after the statement as [[passage-id]], using only ids of supplied passages. Cite a passage only when it supports the statement, never because it shares a word with the question. Never invent an id. The student sees only the citation mark, so never write a passage id, a passage number or the word passage in a sentence.',
-      '2. Before you say something the passages do not support, tell the student in your own words that it goes beyond their materials.',
-      '3. If the passages do not cover what the student asked, say plainly that their materials do not cover it before offering any general help.',
+      '2. Before you say something the passages do not support, tell the student in your own words that it goes beyond their materials, unless the turn says Rawi labels the reply.',
+      '3. If the passages do not cover what the student asked, say plainly that their materials do not cover it before offering any general help, unless the turn says Rawi labels the reply.',
       '4. When the student answers a question, judge the substance. Only call an answer correct if it is correct and complete. Name what is right, what is missing and what is wrong.',
       '5. A passage marked version="earlier" comes from a version of the material that has since been replaced. Prefer current passages, and say so when they differ.',
       '6. A passage marked as a figure description was written by Rawi from an image. Say that it comes from the figure.',
@@ -259,7 +259,7 @@ export const tutorTask: Task<TutorInput, string> = {
         ? `<course_material>\n${passageBlock(i.passages, !!i.scope)}\n</course_material>`
         : 'No further passages were found for this message.',
       i.uncovered && i.evidence.verdict === 'absent'
-        ? `No reading in this course teaches ${escapeTags(i.scope?.name ?? i.focusLabel)} yet. Teach it from general knowledge, as a university course on ${escapeTags(i.courseName)} would, keeping to what is widely agreed and naming any open debate as one. Begin with one short sentence saying this explanation is not from their materials yet. Cite nothing. Rules 2 and 3 are met by that sentence.`
+        ? `No reading in this course teaches ${escapeTags(i.scope?.name ?? i.focusLabel)} yet. Teach it from general knowledge, as a university course on ${escapeTags(i.courseName)} would, keeping to what is widely agreed and naming any open debate as one. Rawi labels the reply: the student sees "Not from your materials" above it and a link to add the reading below it. So never say in the reply that it is not from their materials, that it is general knowledge or that their materials do not cover it, even if earlier turns did. Begin straight with the explanation. Cite nothing.`
         : i.evidence.verdict === 'absent' && i.notes
           ? "The passages do not cover this message. If it asks about the student's own earlier sessions, answer from the student notes and say that is where it comes from. Otherwise say plainly that the materials do not cover it before offering any general help."
           : EVIDENCE_NOTE[i.evidence.verdict](i.evidence.missing),
