@@ -712,6 +712,9 @@ export const assessments = pgTable(
     // The syllabus blocks it was read from. A re-read leaves edited assessments alone.
     source: jsonb('source').$type<Citation>(),
     edited: boolean('edited').notNull().default(true),
+    // The question the student chose to answer, for an essay. It is the student's own text, so it
+    // stays out of `content`, which the syllabus reader writes and other tasks read.
+    question: text('question'),
   },
   t => [
     foreignKey({ columns: [t.workspaceId, t.courseId], foreignColumns: [courses.workspaceId, courses.id] }).onDelete(

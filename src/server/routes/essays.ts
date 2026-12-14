@@ -6,6 +6,7 @@ import {
   draftWrite,
   feedbackInput,
   outlineWrite,
+  questionWrite,
   suggestInput,
 } from '../../shared/contracts/essays';
 import * as essays from '../services/essays';
@@ -23,6 +24,12 @@ essaysRoutes.put('/courses/:id/essays/:assessmentId/outline', async c => {
   const [courseId, assessmentId] = ids(c);
   const input = await jsonInput(c, outlineWrite);
   return c.json(await essays.saveOutline(c.get('socket'), c.get('workspaceId'), courseId, assessmentId, input));
+});
+/** The question the student is answering. */
+essaysRoutes.put('/courses/:id/essays/:assessmentId/question', async c => {
+  const [courseId, assessmentId] = ids(c);
+  const input = await jsonInput(c, questionWrite);
+  return c.json(await essays.saveQuestion(c.get('socket'), c.get('workspaceId'), courseId, assessmentId, input));
 });
 /** A suggested first outline from the course materials. It calls a model and saves nothing. */
 essaysRoutes.post('/courses/:id/essays/:assessmentId/suggestion', async c => {
