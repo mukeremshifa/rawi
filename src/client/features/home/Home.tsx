@@ -287,7 +287,7 @@ export function Home() {
                   key: r.id,
                   to: `/runs/${r.id}`,
                   title: r.title,
-                  meta: `${courseName(row, r.courseId)} · ${r.answered} of ${r.total} answered · started ${formatRelativeInline(r.startedAt)}`,
+                  meta: `${courseName(row, r.courseId)} · ${r.answered} of ${r.total} answered · started ${formatRelativeInline(r.startedAt, me.preferences.timezone)}`,
                   trailing: (
                     <span className="flex items-center gap-base">
                       <Meter

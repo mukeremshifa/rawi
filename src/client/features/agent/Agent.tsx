@@ -17,6 +17,7 @@ import { DateField } from '@/components/ui/date-field';
 import { Field } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import { Select } from '@/components/ui/select';
+import { useAccount } from '@/lib/account';
 import { useApi, useSave } from '@/lib/data';
 import { keys, pathKey } from '@/lib/query';
 import { cn } from '@/lib/utils';
@@ -37,7 +38,7 @@ const STATUS = {
 /** "Today, 14:20" within the week, a date further back. In the workspace timezone, as the planner shows. */
 const when = (iso: string, timeZone?: string) => {
   const time = new Intl.DateTimeFormat(undefined, { timeStyle: 'short', timeZone }).format(new Date(iso));
-  const day = formatRelative(iso);
+  const day = formatRelative(iso, timeZone);
   return /^(Today|Yesterday|\d+ days ago)$/.test(day)
     ? `${day}, ${time}`
     : new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short', timeZone }).format(new Date(iso));
@@ -47,6 +48,7 @@ const when = (iso: string, timeZone?: string) => {
 export function Agent() {
   const view = useApi<AgentView>('/v1/agent');
   const planner = useApi<PlannerView>('/v1/planner');
+  const timeZone = useAccount().preferences.timezone;
   const save = useSave();
   if (view.isPending) return <PageLoading label="Loading what Rawi did" />;
   if (view.error) return <ErrorState error={view.error} onRetry={() => void view.refetch()} />;
@@ -76,7 +78,9 @@ export function Agent() {
               {save.busy ? 'Rawi is looking' : 'Check now'}
             </Button>
             {runs[0] && (
-              <span className="text-muted-foreground text-xs">Last run {formatRelativeInline(runs[0].startedAt)}</span>
+              <span className="text-muted-foreground text-xs">
+                Last run {formatRelativeInline(runs[0].startedAt, timeZone)}
+              </span>
             )}
           </div>
         }
@@ -103,13 +107,7 @@ export function Agent() {
           ) : (
             <ol className="flex flex-col">
               {runs.map((r, i) => (
-                <RunItem
-                  key={r.id}
-                  run={r}
-                  last={i === runs.length - 1}
-                  courseName={courseName}
-                  timeZone={planner.data?.timezone}
-                />
+                <RunItem key={r.id} run={r} last={i === runs.length - 1} courseName={courseName} timeZone={timeZone} />
               ))}
             </ol>
           )}
