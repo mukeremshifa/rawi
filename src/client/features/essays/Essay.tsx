@@ -7,6 +7,7 @@ import {
   CheckCircle2Icon,
   CircleIcon,
   ListTreeIcon,
+  MessageSquareTextIcon,
   PenLineIcon,
   PlusIcon,
   SparklesIcon,
@@ -17,11 +18,15 @@ import {
 import type { EssaySuggestion, EssayView } from '../../../server/api-types';
 import {
   countWords,
+  FEEDBACK_WORDS,
+  paragraphsOf,
   SCORE_LABEL,
   toWorkOn,
   type EssayDraft,
+  type EssayFeedback,
   type EssayPassage,
   type EssayStep,
+  type FeedbackPoint,
   type RubricScore,
 } from '@shared/contracts/essays';
 
@@ -36,8 +41,12 @@ import { Input } from '@/components/ui/input';
 import { NumberField } from '@/components/ui/number-field';
 import { RadioGroup } from '@/components/ui/radio-group';
 import { Select } from '@/components/ui/select';
+import { Sheet, SheetContent } from '@/components/ui/sheet';
 import { Textarea } from '@/components/ui/textarea';
 import { useConfirm } from '@/components/ui/alert-dialog';
+import { Prose } from '@/components/Prose';
+import { renderCitations } from '@/features/tutor/citations';
+import { SourcePanel } from '@/features/tutor/SourcePanel';
 import { useApi, useSave } from '@/lib/data';
 import { useUnsentGuard } from '@/lib/hooks';
 import { keys } from '@/lib/query';
@@ -81,7 +90,8 @@ const secondsLeft = (d: EssayDraft, now: number) =>
 
 /**
  * An essay's preparation: an outline built from the course materials, timed writing rehearsals with
- * the outline beside them, and a rubric self-check on each draft. Nothing written here goes to a model.
+ * the outline beside them, and a rubric self-check on each draft with tutor feedback on a paragraph.
+ * Only a paragraph the student asks about goes to a model, on a route that keeps no copy.
  */
 export function Essay() {
   const { id: courseId = '', assessmentId = '' } = useParams();
@@ -108,6 +118,17 @@ export function Essay() {
         // A planned session belongs to the step it was opened for.
         if (p.get('step') !== s) p.delete('plannedSessionId');
         p.set('step', s);
+        return p;
+      },
+      { replace: true },
+    );
+  /** The self-check and feedback for one draft. */
+  const review = (draftId: string) =>
+    setParams(
+      p => {
+        if (p.get('step') !== 'check') p.delete('plannedSessionId');
+        p.set('step', 'check');
+        p.set('draft', draftId);
         return p;
       },
       { replace: true },
@@ -156,7 +177,7 @@ export function Essay() {
           path={path}
           planned={params.get('step') === 'write' ? planned : undefined}
           refresh={refresh}
-          onCheck={() => go('check')}
+          onReview={review}
           onOutline={() => go('outline')}
         />
       )}
@@ -164,6 +185,7 @@ export function Essay() {
         <CheckStep
           view={v}
           planned={params.get('step') === 'check' ? planned : undefined}
+          initialDraft={params.get('draft') ?? undefined}
           refresh={refresh}
           onWrite={() => go('write')}
         />
@@ -602,14 +624,14 @@ function WriteStep({
   path,
   planned,
   refresh,
-  onCheck,
+  onReview,
   onOutline,
 }: {
   view: View;
   path: string;
   planned?: string;
   refresh: QueryKey[];
-  onCheck: () => void;
+  onReview: (draftId: string) => void;
   onOutline: () => void;
 }) {
   const open = view.drafts.find(d => !d.finishedAt);
@@ -668,14 +690,12 @@ function WriteStep({
                     <summary className="text-muted-foreground cursor-pointer text-sm">Read the draft</summary>
                     <p className="mt-1 whitespace-pre-wrap text-base">{d.text || 'Nothing was written.'}</p>
                   </details>
+                  <Button variant="link" size="sm" className="self-start px-0" onClick={() => onReview(d.id)}>
+                    {d.check ? 'Self-check and tutor feedback' : 'Check it and ask for feedback'}
+                  </Button>
                 </li>
               ))}
             </ul>
-            {finished.some(d => !d.check) && (
-              <Button variant="secondary" className="self-start" onClick={onCheck}>
-                Check the latest draft
-              </Button>
-            )}
           </div>
         )}
       </Section>
@@ -796,17 +816,24 @@ function Writer({
 function CheckStep({
   view,
   planned,
+  initialDraft,
   refresh,
   onWrite,
 }: {
   view: View;
   planned?: string;
+  initialDraft?: string;
   refresh: QueryKey[];
   onWrite: () => void;
 }) {
   const finished = view.drafts.filter(d => d.finishedAt);
-  const [draftId, setDraftId] = useState(finished.find(d => !d.check)?.id ?? finished[0]?.id ?? '');
+  const [draftId, setDraftId] = useState(
+    finished.find(d => d.id === initialDraft)?.id ?? finished.find(d => !d.check)?.id ?? finished[0]?.id ?? '',
+  );
   const draft = finished.find(d => d.id === draftId);
+  // The paragraph last asked about opens with its feedback, so a reload shows it again.
+  const [picked, setPicked] = useState<number | null>(() => draft?.feedback.at(-1)?.paragraph ?? null);
+  const paragraphs = useMemo(() => paragraphsOf(draft?.text ?? ''), [draft?.text]);
   if (!draft)
     return (
       <Section title="Self-check">
@@ -820,13 +847,29 @@ function CheckStep({
     );
   return (
     <div className="grid gap-section lg:grid-cols-[minmax(0,1fr)_22rem]">
-      <CheckForm key={draft.id} view={view} draft={draft} planned={planned} refresh={refresh} onWrite={onWrite} />
-      <aside aria-label="The draft" className="flex flex-col gap-snug rounded-lg border p-3">
+      <div className="flex min-w-0 flex-col gap-section">
+        <CheckForm key={draft.id} view={view} draft={draft} planned={planned} refresh={refresh} onWrite={onWrite} />
+        <FeedbackSection
+          key={`feedback:${draft.id}`}
+          draft={draft}
+          paragraphs={paragraphs}
+          picked={picked}
+          onPick={setPicked}
+          refresh={refresh}
+        />
+      </div>
+      <aside
+        aria-label="The draft"
+        className="flex flex-col gap-snug rounded-lg border p-3 lg:sticky lg:top-4 lg:self-start"
+      >
         {finished.length > 1 && (
           <Field label="Draft">
             <Select
               value={draftId}
-              onValueChange={setDraftId}
+              onValueChange={id => {
+                setDraftId(id);
+                setPicked(finished.find(d => d.id === id)?.feedback.at(-1)?.paragraph ?? null);
+              }}
               options={finished.map(d => ({
                 value: d.id,
                 label: `${new Date(d.startedAt).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}, ${plural(d.words, 'word')}${d.check ? ', checked' : ''}`,
@@ -837,10 +880,242 @@ function CheckStep({
         <h3 className="text-md font-semibold">
           Your draft, {plural(draft.words, 'word')} in a {draft.minutes} minute write
         </h3>
-        <p className="max-h-[60vh] overflow-y-auto whitespace-pre-wrap font-serif text-base">
-          {draft.text || 'Nothing was written.'}
-        </p>
+        <div className="flex max-h-[60vh] flex-col gap-2 overflow-y-auto font-serif text-base">
+          {paragraphs.length ? (
+            paragraphs.map((p, i) => (
+              <p key={i} className={cn('rounded-sm px-1 whitespace-pre-wrap', picked === i && 'bg-primary-subtle/60')}>
+                {p}
+              </p>
+            ))
+          ) : (
+            <p>Nothing was written.</p>
+          )}
+        </div>
       </aside>
+    </div>
+  );
+}
+
+/* ── Tutor feedback on a paragraph ────────────────────────────────────── */
+
+/**
+ * Pick a paragraph of a finished draft and the tutor reads it against the rubric. The feedback is
+ * saved with the draft. It says what to change and never hands back new wording.
+ */
+function FeedbackSection({
+  draft,
+  paragraphs,
+  picked,
+  onPick,
+  refresh,
+}: {
+  draft: EssayDraft;
+  paragraphs: string[];
+  picked: number | null;
+  onPick: (paragraph: number) => void;
+  refresh: QueryKey[];
+}) {
+  const ask = useSave();
+  const [asked, setAsked] = useState<{ paragraph: number; id: string } | null>(null);
+  const [source, setSource] = useState<{ feedback: EssayFeedback; index: number } | null>(null);
+  // Later entries are newer, so each paragraph keeps its latest feedback.
+  const latest = useMemo(() => new Map(draft.feedback.map(f => [f.paragraph, f])), [draft.feedback]);
+  // Waiting lasts until the draft shows the feedback asked for, so the button does not come back
+  // while the page reloads the draft and invite a second request.
+  const waiting = !!asked && !ask.error && !draft.feedback.some(f => f.id === asked.id);
+  const text = picked === null ? undefined : paragraphs[picked];
+  const words = text ? countWords(text) : 0;
+  const fits = words >= FEEDBACK_WORDS.least && words <= FEEDBACK_WORDS.most;
+  const feedback = picked === null ? undefined : latest.get(picked);
+  const request = (paragraph: number) => {
+    const id = crypto.randomUUID();
+    setAsked({ paragraph, id });
+    ask.run(
+      { path: `/v1/essay-drafts/${draft.id}/feedback`, body: { operationId: id, paragraph } },
+      { id: `feedback:${id}`, invalidate: refresh },
+    );
+  };
+  if (!paragraphs.length) return null;
+
+  return (
+    <Section
+      title="Tutor feedback on a paragraph"
+      description="Pick a paragraph and the tutor reads it against the rubric: what already works, the change that would help most, and passages from your readings that would back it up. It says what to change and leaves the writing to you."
+    >
+      <ol aria-label="Paragraphs of the draft" className="flex flex-col gap-1.5">
+        {paragraphs.map((p, i) => {
+          const n = countWords(p);
+          return (
+            <li key={i}>
+              <button
+                type="button"
+                aria-pressed={picked === i}
+                onClick={() => onPick(i)}
+                className={cn(
+                  'hover:bg-surface flex w-full items-start gap-tight rounded-md border px-3 py-2 text-left outline-none focus-visible:ring-3 focus-visible:ring-ring/30',
+                  picked === i && 'border-primary bg-primary-subtle/40',
+                )}
+              >
+                <span className="text-muted-foreground tabular w-5 shrink-0 text-sm">{i + 1}</span>
+                <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                  <span className="line-clamp-2 text-sm">{p}</span>
+                  <span className="text-muted-foreground text-xs">
+                    {plural(n, 'word')}
+                    {n < FEEDBACK_WORDS.least ? ', too short for feedback' : ''}
+                  </span>
+                </span>
+                {latest.has(i) && <Badge variant="accent">Feedback</Badge>}
+              </button>
+            </li>
+          );
+        })}
+      </ol>
+      {picked !== null && text && (
+        <div className="flex flex-col gap-base rounded-lg border p-3">
+          <div className="flex flex-wrap items-center gap-tight">
+            <h3 className="text-md font-semibold">Paragraph {picked + 1}</h3>
+            <span className="ml-auto" />
+            {feedback && fits && (
+              <Button variant="ghost" size="sm" disabled={waiting} onClick={() => request(picked)}>
+                Ask again
+              </Button>
+            )}
+          </div>
+          {waiting && asked?.paragraph === picked ? (
+            <p role="status" className="text-muted-foreground text-sm">
+              The tutor is reading paragraph {picked + 1} against the rubric.
+            </p>
+          ) : (
+            !feedback &&
+            (fits ? (
+              <Button className="self-start" disabled={waiting} onClick={() => request(picked)}>
+                <MessageSquareTextIcon />
+                Ask the tutor about this paragraph
+              </Button>
+            ) : (
+              <p className="text-muted-foreground text-sm">
+                {words < FEEDBACK_WORDS.least
+                  ? `Feedback needs a paragraph of at least ${FEEDBACK_WORDS.least} words, and this one has ${words}.`
+                  : `Feedback reads paragraphs of up to ${FEEDBACK_WORDS.most} words, and this one has ${words}. Start a new line for each paragraph in your next write.`}
+              </p>
+            ))
+          )}
+          {ask.error && asked?.paragraph === picked && (
+            <p className="text-danger-text text-sm">
+              {ask.error}{' '}
+              <Button variant="link" size="sm" className="px-0" onClick={ask.retry}>
+                Try again
+              </Button>
+            </p>
+          )}
+          {feedback && <FeedbackView feedback={feedback} onSource={index => setSource({ feedback, index })} />}
+        </div>
+      )}
+      <Sheet
+        open={!!source}
+        onOpenChange={open => {
+          if (!open) setSource(null);
+        }}
+      >
+        <SheetContent size="lg" aria-describedby={undefined}>
+          {source && (
+            <SourcePanel
+              citations={source.feedback.sources}
+              index={source.index}
+              onIndex={index => setSource({ ...source, index })}
+            />
+          )}
+        </SheetContent>
+      </Sheet>
+    </Section>
+  );
+}
+
+/** The tutor's feedback on a paragraph. `[n]` marks open the cited passage, as in a tutor reply. */
+function FeedbackView({ feedback, onSource }: { feedback: EssayFeedback; onSource: (index: number) => void }) {
+  const count = feedback.sources.length;
+  const point = (p: FeedbackPoint, i: number) => (
+    <li key={i} className="flex flex-col gap-1">
+      <Badge variant="outline" className="self-start">
+        {p.criterion}
+      </Badge>
+      <Prose
+        text={renderCitations(p.text, count)}
+        size="compact"
+        onCitation={count ? n => feedback.sources[n - 1] && onSource(n - 1) : undefined}
+      />
+    </li>
+  );
+  return (
+    <div className="flex flex-col gap-base">
+      <span className="text-muted-foreground text-sm">
+        <span className="font-medium">Rawi tutor</span>,{' '}
+        {new Date(feedback.at).toLocaleDateString(undefined, { day: 'numeric', month: 'long' })}
+      </span>
+      {feedback.strengths.length > 0 && (
+        <div className="flex flex-col gap-snug">
+          <h4 className="text-base font-semibold">What works</h4>
+          <ul className="flex flex-col gap-snug">{feedback.strengths.map(point)}</ul>
+        </div>
+      )}
+      {feedback.changes.length > 0 && (
+        <div className="flex flex-col gap-snug">
+          <h4 className="text-base font-semibold">What would help most</h4>
+          <ol className="flex flex-col gap-snug">{feedback.changes.map(point)}</ol>
+        </div>
+      )}
+      <div className="flex flex-col gap-snug">
+        <h4 className="text-base font-semibold">Passages that would support it</h4>
+        {feedback.support.length ? (
+          <ul className="flex flex-col gap-1.5">
+            {feedback.support.map(s => {
+              const p = feedback.sources[s.source - 1];
+              if (!p) return null;
+              return (
+                <li key={s.source}>
+                  <button
+                    type="button"
+                    onClick={() => onSource(s.source - 1)}
+                    className="hover:bg-surface flex w-full flex-col gap-0.5 rounded-md border px-3 py-2 text-left outline-none focus-visible:ring-3 focus-visible:ring-ring/30"
+                  >
+                    <span className="flex items-start gap-tight text-sm font-medium">
+                      <span className="text-primary-text tabular">[{s.source}]</span>
+                      <span>
+                        {p.materialTitle}, {p.heading}
+                      </span>
+                    </span>
+                    <span className="text-base">{s.use}</span>
+                    <span className="text-muted-foreground line-clamp-2 text-sm">{p.excerpt}</span>
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        ) : (
+          <p className="text-muted-foreground text-sm">
+            The tutor found no passage in your readings that backs this paragraph up.
+          </p>
+        )}
+      </div>
+      <div className="text-muted-foreground flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
+        {count > 0 && (
+          <button
+            type="button"
+            className="text-primary-text hover:bg-primary-subtle inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 text-xs"
+            onClick={() => onSource(0)}
+          >
+            <BookOpenIcon className="size-3.5" aria-hidden />
+            {count === 1 ? '1 source' : `${count} sources`}
+          </button>
+        )}
+        {feedback.dropped > 0 && (
+          <span>
+            {feedback.dropped === 1
+              ? 'One citation did not match your materials and was removed.'
+              : `${feedback.dropped} citations did not match your materials and were removed.`}
+          </span>
+        )}
+      </div>
     </div>
   );
 }

@@ -1,6 +1,13 @@
 import { Hono } from 'hono';
 import { uuid } from '../../shared/contracts/workspace';
-import { checkWrite, draftStart, draftWrite, outlineWrite, suggestInput } from '../../shared/contracts/essays';
+import {
+  checkWrite,
+  draftStart,
+  draftWrite,
+  feedbackInput,
+  outlineWrite,
+  suggestInput,
+} from '../../shared/contracts/essays';
 import * as essays from '../services/essays';
 import { jsonInput, type BackendContext } from '../http';
 
@@ -54,6 +61,18 @@ essaysRoutes.put('/essay-drafts/:id/check', async c =>
       c.get('workspaceId'),
       uuid.parse(c.req.param('id')),
       await jsonInput(c, checkWrite),
+    ),
+  ),
+);
+/** Tutor feedback on one paragraph of a finished draft. It calls a model and saves the feedback with the draft. */
+essaysRoutes.post('/essay-drafts/:id/feedback', async c =>
+  c.json(
+    await essays.paragraphFeedback(
+      c.env,
+      c.get('socket'),
+      c.get('workspaceId'),
+      uuid.parse(c.req.param('id')),
+      await jsonInput(c, feedbackInput),
     ),
   ),
 );

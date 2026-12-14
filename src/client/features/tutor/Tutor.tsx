@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { toast } from 'sonner';
 import { useQueryClient } from '@tanstack/react-query';
@@ -17,7 +17,6 @@ import {
   LanguagesIcon,
 } from 'lucide-react';
 import type { CourseDetail } from '@shared/contracts/workspace';
-import type { BlockPage } from '@shared/contracts/document';
 import {
   FOLLOW_UP_TEXT,
   type NextMove,
@@ -63,10 +62,10 @@ import { Hint } from '@/components/ui/tooltip';
 import { FIRST_LANGUAGES } from '@shared/contracts/language';
 import { useFirstLanguage } from '@/features/language/Glossary';
 import { renderCitations } from '@/features/tutor/citations';
+import { SourcePanel } from '@/features/tutor/SourcePanel';
 import { QuestionFeedback } from '@/features/practice/QuestionFeedback';
 import { QuestionView } from '@/features/practice/QuestionView';
-import { DocumentBlocks } from '@/features/materials/DocumentView';
-import { assetPath, blockPath } from '@/features/materials/Reader';
+import { blockPath } from '@/features/materials/Reader';
 import { useAccount } from '@/lib/account';
 import { errorMessage, request, streamEvents } from '@/lib/api';
 import type { AiStatusView, ReplyEvent } from '../../../server/api-types';
@@ -1068,7 +1067,11 @@ export function Tutor() {
       >
         <SheetContent size="lg" aria-describedby={undefined}>
           {panel?.kind === 'source' && (
-            <SourcePanel message={panel.message} index={panel.index} onIndex={index => setPanel({ ...panel, index })} />
+            <SourcePanel
+              citations={panel.message.provenance?.citations ?? []}
+              index={panel.index}
+              onIndex={index => setPanel({ ...panel, index })}
+            />
           )}
           {panel?.kind === 'details' && (
             <>
@@ -1376,76 +1379,5 @@ function SessionRail({
     <aside className="hidden w-72 shrink-0 border-l lg:block">
       <div className="sticky top-0 flex max-h-screen flex-col gap-gutter overflow-y-auto p-gutter">{body}</div>
     </aside>
-  );
-}
-
-/** The cited blocks, read beside the conversation in the same renderer as the reader. */
-function SourcePanel({
-  message,
-  index,
-  onIndex,
-}: {
-  message: TutorMessage;
-  index: number;
-  onIndex: (i: number) => void;
-}) {
-  const citations = useMemo(() => message.provenance?.citations ?? [], [message]);
-  const c = citations[index];
-  const cited = useApi<BlockPage>(
-    c ? `/v1/materials/${c.materialId}/versions/${c.versionId}/blocks?ids=${c.blockIds.join(',')}` : null,
-  );
-  const version = useApi<{ pagination: 'source' | 'slides' | 'converted' | 'none' }>(
-    c ? `/v1/materials/${c.materialId}/versions/${c.versionId}` : null,
-  );
-  return (
-    <>
-      <SheetHeader>
-        <SheetTitle>
-          Source {index + 1}
-          {citations.length > 1 ? ` of ${citations.length}` : ''}
-        </SheetTitle>
-      </SheetHeader>
-      <SheetBody>
-        {citations.length > 1 && (
-          <div className="flex gap-1">
-            {citations.map((_, i) => (
-              <Button
-                key={i}
-                size="sm"
-                variant={i === index ? 'primary' : 'secondary'}
-                aria-pressed={i === index}
-                onClick={() => onIndex(i)}
-              >
-                {i + 1}
-              </Button>
-            ))}
-          </div>
-        )}
-        {cited.isPending ? (
-          <LoadingState lines={6} label="Loading source" />
-        ) : cited.error ? (
-          <ErrorState error={cited.error} onRetry={() => void cited.refetch()} />
-        ) : (
-          c && (
-            <DocumentBlocks
-              blocks={cited.data.blocks}
-              pagination={version.data?.pagination ?? 'none'}
-              assetUrl={assetPath(c.materialId, c.versionId)}
-            />
-          )
-        )}
-        {c && (
-          <Button asChild variant="secondary" className="self-start">
-            <Link to={blockPath(c.materialId, c.versionId, c.blockIds[0])}>
-              <BookOpenIcon />
-              Open in the reader
-            </Link>
-          </Button>
-        )}
-        <Badge variant="outline" className="self-start">
-          Exact version cited
-        </Badge>
-      </SheetBody>
-    </>
   );
 }

@@ -3,8 +3,9 @@ import { uuid } from './workspace';
 
 /**
  * Essay preparation for an essay assessment: an outline built from the course materials, timed
- * writing rehearsals with the outline beside them, and a rubric self-check on each draft. Nothing
- * the student writes here goes to a model.
+ * writing rehearsals with the outline beside them, a rubric self-check on each draft, and tutor
+ * feedback on one paragraph of a finished draft. Only that feedback sends what the student wrote to
+ * a model, and only to routes that keep no copy.
  */
 
 /** A passage of the course materials an outline cites, as it read when it was cited. */
@@ -47,6 +48,40 @@ export interface EssayCheck {
   note?: string;
   at: string;
 }
+/** A passage the feedback cites, by the exact version it was read in, as a tutor reply cites. */
+export interface FeedbackSource {
+  materialId: string;
+  versionId: string;
+  blockIds: string[];
+  materialTitle: string;
+  heading: string;
+  excerpt: string;
+}
+/** One remark tied to a rubric criterion. Its text marks citations as `[[n]]`, n counting from 1. */
+export interface FeedbackPoint {
+  criterionId: string;
+  criterion: string;
+  text: string;
+}
+/**
+ * The tutor's feedback on one paragraph of a finished draft: what works, the one or two changes that
+ * would help most, and passages that would support the claim. It never rewrites the paragraph.
+ */
+export interface EssayFeedback {
+  /** The request's operation id, so a repeated request returns the saved feedback. */
+  id: string;
+  /** The paragraph's place in `paragraphsOf(draft.text)`, counting from 0. A finished draft's text never changes. */
+  paragraph: number;
+  strengths: FeedbackPoint[];
+  changes: FeedbackPoint[];
+  /** Passages that would back the paragraph up, each pointing at one of `sources`. */
+  support: { source: number; use: string }[];
+  sources: FeedbackSource[];
+  /** Citations the check removed: to passages the tutor was not given, or that do not say what it claimed. */
+  dropped: number;
+  model: string;
+  at: string;
+}
 export interface EssayDraft {
   id: string;
   assessmentId: string;
@@ -56,6 +91,8 @@ export interface EssayDraft {
   startedAt: string;
   finishedAt: string | null;
   check: EssayCheck | null;
+  /** Every feedback asked for, oldest first. The page shows the latest on each paragraph. */
+  feedback: EssayFeedback[];
   revision: number;
 }
 
@@ -120,6 +157,15 @@ export function toWorkOn(check: EssayCheck) {
 
 export const countWords = (text: string) => (text.match(/[\p{L}\p{N}][\p{L}\p{N}'’-]*/gu) ?? []).length;
 
+/** A draft's paragraphs: its non-empty lines, since a line break in the writing box starts a paragraph. */
+export const paragraphsOf = (text: string) =>
+  text
+    .split(/\n+/)
+    .map(p => p.trim())
+    .filter(Boolean);
+/** Words a paragraph needs before feedback on it can say anything useful, and the most it may have. */
+export const FEEDBACK_WORDS = { least: 25, most: 900 };
+
 const plannedSessionId = uuid.optional();
 const line = (max: number) => z.string().trim().max(max);
 export const outlineWrite = z.strictObject({
@@ -164,4 +210,8 @@ export const checkWrite = z.strictObject({
     .max(10),
   note: z.string().trim().max(2000).optional(),
   plannedSessionId,
+});
+export const feedbackInput = z.strictObject({
+  operationId: uuid,
+  paragraph: z.number().int().min(0).max(500),
 });
