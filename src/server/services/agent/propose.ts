@@ -22,7 +22,21 @@ import type { AssessmentType } from '../../../shared/domain/types';
  * `ACT_ORDER`. The essay plan (`plan_essay`) went in this way.
  */
 
-export const PROPOSE_PROMPT_VERSION = 'agent-propose-v2';
+export const PROPOSE_PROMPT_VERSION = 'agent-propose-v3';
+
+/** Where an essay's preparation stands. The question is the student's own text. */
+export interface EssayState {
+  question: string | null;
+  outline: { sections: number } | null;
+  /** Finished timed writes, and whether one is still open. */
+  drafts: number;
+  open: boolean;
+  latest: { words: number; on: string } | null;
+  /** The newest self-check: its day, whether it rates the latest draft, and the criteria below Yes. */
+  check: { on: string; latestDraft: boolean; notYet: string[]; partly: string[] } | null;
+  /** Paragraphs the tutor gave feedback on, across the drafts. */
+  feedback: number;
+}
 
 /** What the model is shown, from the run's observation. */
 export interface Situation {
@@ -39,6 +53,8 @@ export interface Situation {
       date: string;
       topicIds: string[];
       weightPercent?: number;
+      /** For an essay, where its preparation stands. */
+      essay?: EssayState;
     }[];
     /** Which assessment each goal works toward. */
     goalAssessment: Map<string, string>;
@@ -116,6 +132,35 @@ export function worthAsking(s: Situation) {
   );
 }
 
+const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+const listed = (list: string[]) =>
+  list.length < 2 ? (list[0] ?? '') : `${list.slice(0, -1).join(', ')} and ${list.at(-1)}`;
+/** The most of a question the model reads. */
+const QUESTION_SHOWN = 240;
+
+/** One line on an essay's preparation, short enough to sit beside its assessment. */
+export function essayLine(ref: string, e: EssayState) {
+  const question = e.question
+    ? `question "${escapeTags(e.question.length > QUESTION_SHOWN ? `${e.question.slice(0, QUESTION_SHOWN)}…` : e.question)}"`
+    : 'no question entered yet';
+  const outline = e.outline ? `an outline with ${plural(e.outline.sections, 'section')}` : 'no outline';
+  const writes = e.latest
+    ? `${plural(e.drafts, 'timed write')}, the latest ${plural(e.latest.words, 'word')} on ${dayName(e.latest.on)}`
+    : 'no timed write';
+  const parts = [`  Essay ${ref} preparation: ${question}, ${outline}, ${writes}${e.open ? ', one still open' : ''}.`];
+  if (e.check) {
+    const below = [
+      e.check.notYet.length ? `Not yet on ${listed(e.check.notYet.map(escapeTags))}` : '',
+      e.check.partly.length ? `Partly on ${listed(e.check.partly.map(escapeTags))}` : '',
+    ].filter(Boolean);
+    parts.push(
+      `Latest self-check on ${dayName(e.check.on)}${e.check.latestDraft ? '' : ', of an earlier draft'}: ${below.length ? below.join('. ') : 'every criterion Yes'}.`,
+    );
+  } else if (e.latest) parts.push('No self-check yet.');
+  if (e.feedback) parts.push(`Tutor feedback on ${plural(e.feedback, 'paragraph')}.`);
+  return parts.join(' ');
+}
+
 const LEVEL: Record<string, string> = {
   'not-checked': 'not checked yet',
   shaky: 'shaky',
@@ -134,12 +179,14 @@ export function describe(s: Situation, refs: Refs) {
       const goal = [...c.goalAssessment].find(([, aid]) => aid === a.id)?.[0];
       const gref = goal ? refOf(refs.goal, g => g.id === goal) : undefined;
       const days = daysBetweenDates(s.today, a.date);
+      const aref = refOf(refs.assessment, x => x.id === a.id)!;
       lines.push(
-        `  Assessment ${refOf(refs.assessment, x => x.id === a.id)}: ${e(a.title)}, ${a.type}, on ${dayName(a.date)} (${inDays(days)})` +
+        `  Assessment ${aref}: ${e(a.title)}, ${a.type}, on ${dayName(a.date)} (${inDays(days)})` +
           `${a.weightPercent ? `, ${a.weightPercent}% of the grade` : ''}` +
           `${a.topicIds.length ? `, covers ${a.topicIds.map(topicRef).filter(Boolean).join(', ')}` : ', topics not recorded'}` +
           `${gref ? `, goal ${gref}` : c.ungoaled.some(u => u.id === a.id) ? ', no goal yet' : ', the student closed or dropped its goal'}`,
       );
+      if (a.essay) lines.push(essayLine(aref, a.essay));
     }
     for (const g of c.goals)
       if (!c.assessments.some(a => a.id === c.goalAssessment.get(g.id)))
@@ -350,27 +397,49 @@ const PROPOSALS: Tool<ProposeInput>[] = [
   }),
   tool({
     name: 'send_reminder',
-    description: 'Show the student a reminder today that opens one page. One a course a week.',
+    description:
+      "Show the student a reminder today that opens one page. One a course a week, and one an essay a week for an essay's page.",
     input: z.object({
       course,
       title: words(80).describe('The reminder as the student reads it, such as "Start on the membranes essay"'),
-      open: z.enum(['practice', 'tutor', 'planner', 'course']).describe('The page the reminder opens'),
+      open: z
+        .enum(['practice', 'tutor', 'planner', 'course', 'essay'])
+        .describe('The page the reminder opens. essay opens the preparation page of the essay named in essay'),
+      essay: z.string().optional().describe('With open essay: the essay assessment reference, such as a1'),
+      part: z
+        .enum(['question', 'outline', 'write', 'check'])
+        .optional()
+        .describe(
+          'With open essay: question opens the box for the essay question, outline the outline, write a timed write, and check the self-check with tutor feedback on a paragraph',
+        ),
       reason,
     }),
-    run: async ({ course, title, open, reason }, use: ToolUse<ProposeInput>) => {
+    run: async ({ course, title, open, essay, part, reason }, use: ToolUse<ProposeInput>) => {
       const c = find(use.input.refs.course, course, 'course', 'c1')!;
-      const to = {
-        practice: `/course/${c.courseId}/practice`,
-        tutor: `/course/${c.courseId}/tutor`,
-        planner: '/planner',
-        course: `/course/${c.courseId}`,
-      }[open];
+      const weekStart = use.input.situation.weekStart;
+      let to: string, key: string;
+      if (open === 'essay') {
+        if (!essay) throw new ToolError('Name the essay to open, such as essay a1.');
+        const a = find(use.input.refs.assessment, essay, 'assessment', 'a1')!;
+        if (a.type !== 'essay') throw new ToolError('That assessment is not an essay.');
+        if (a.courseId !== c.courseId) throw new ToolError('That essay is in another course.');
+        to = `/course/${c.courseId}/essays/${a.id}${part === 'question' ? '?question=1' : part ? `?step=${part}` : ''}`;
+        key = `nudge:essay:${a.id}:${weekStart}`;
+      } else {
+        to = {
+          practice: `/course/${c.courseId}/practice`,
+          tutor: `/course/${c.courseId}/tutor`,
+          planner: '/planner',
+          course: `/course/${c.courseId}`,
+        }[open];
+        key = `nudge:${c.courseId}:${weekStart}`;
+      }
       return accept(
         use,
         {
           tool: 'send_reminder',
           courseId: c.courseId,
-          key: `nudge:${c.courseId}:${use.input.situation.weekStart}`,
+          key,
           input: { title: plain(title, 'title'), to },
           notify: true,
           remindOn: use.input.situation.today,
@@ -382,7 +451,7 @@ const PROPOSALS: Tool<ProposeInput>[] = [
   tool({
     name: 'update_tutor_notes',
     description:
-      "Add one line to the course's notes for the tutor, which it reads before every session, such as what an assessment asks for. Keep only what the course, the student's marked answers or their replies show. Do not guess at feelings or ability, and never say what the student needs without evidence of it. One line a course a week.",
+      "Add one line to the course's notes for the tutor, which it reads before every session, such as what an assessment asks for. Keep only what the course, the student's marked answers, their essay self-checks or their replies show. Do not guess at feelings or ability, and never say what the student needs without evidence of it. One line a course a week.",
     input: z.object({ course, line: words(240).describe('The line, addressed to the tutor'), reason }),
     run: async ({ course, line, reason }, use: ToolUse<ProposeInput>) => {
       const c = find(use.input.refs.course, course, 'course', 'c1')!;
@@ -401,7 +470,7 @@ const PROPOSALS: Tool<ProposeInput>[] = [
   tool({
     name: 'plan_essay',
     description:
-      "Plan an essay's preparation in the student's study times before it is due: an outline from the readings, then a timed write, then a rubric self-check. Steps already done or still planned are left as they are, so this also replans steps that were missed. Once an essay a week.",
+      "Plan an essay's preparation in the student's study times before it is due: an outline from the readings, then a timed write, then a rubric self-check. Steps already done or still planned are left as they are, so this also replans steps that were missed. Once the latest self-check rates a criterion Not yet, it plans another timed write and self-check to work on it. Once an essay a week.",
     input: z.object({ assessment: z.string().describe('An essay assessment reference, such as a1'), reason }),
     run: async ({ assessment, reason }, use: ToolUse<ProposeInput>) => {
       const s = use.input.situation;
@@ -428,7 +497,7 @@ const PROPOSALS: Tool<ProposeInput>[] = [
   tool({
     name: 'ask_student',
     description:
-      'Ask the student one short question with two to four replies to tap, shown with their reminders. Ask only what changes what Rawi does next, such as which essay question they chose. Rawi reads the reply on its next run. One question a course a week.',
+      'Ask the student one short question with two to four replies to tap, shown with their reminders. Ask only what changes what Rawi does next and the document does not already show. The replies are fixed, so never ask for something the student would type, such as an essay question. Rawi reads the reply on its next run. One question a course a week.',
     input: z.object({
       course,
       question: words(140).describe('The question, ending with a question mark'),
@@ -438,6 +507,11 @@ const PROPOSALS: Tool<ProposeInput>[] = [
     run: async ({ course, question, replies, reason }, use: ToolUse<ProposeInput>) => {
       const c = find(use.input.refs.course, course, 'course', 'c1')!;
       if (!question.endsWith('?')) throw new ToolError('End the question with a question mark.');
+      // The essay question is typed on the essay page, where the outline and feedback read it.
+      if (/\bessay\b/i.test(question) && /\b(question|prompt|title|topic)\b/i.test(question))
+        throw new ToolError(
+          'A tapped reply cannot carry an essay question. The student enters it on the essay page, so send a reminder with open essay and part question instead.',
+        );
       if (new Set(replies.map(r => r.toLowerCase())).size !== replies.length)
         throw new ToolError('The replies must differ.');
       return accept(
@@ -472,7 +546,8 @@ const proposeTask: Task<ProposeInput, string> = {
     system: [
       'You are Rawi, a study agent for one university student. Rules in code handle the basics: they set goals, plan the week in the study times the student gave, write questions for an assessment as a whole, and send countdown reminders. Their steps are in the rules plan or in what was done in the last week, and they run whatever you do.',
       `Your job is what the rules cannot do: shape the preparation for each assessment in the next ${CONSULT_WITHIN} days to its kind, nearest first.`,
-      'An essay or a presentation asks the student to understand and argue, not only to answer quiz questions. For an essay, its outline, timed write and self-check are the main preparation: plan_essay places them, and it replans missed ones when sessions passed without being done. Other good steps for one: questions on each topic it covers that is not secure yet, one topic per prepare_questions call. A line in the tutor notes saying what the assessment is, when it is due and which topics it covers, so the tutor helps the student build an argument. A question to the student whose reply changes what Rawi does next, such as which essay question they chose or how far along their draft is. A check on the weakest topic a day or two before it is due.',
+      'An essay or a presentation asks the student to understand and argue, not only to answer quiz questions. For an essay, its outline, timed write and self-check are the main preparation: plan_essay places them, replans missed ones when sessions passed without being done, and plans another timed write and self-check once the latest self-check rated a criterion Not yet.',
+      "The document says where each essay's preparation stands: its question, outline, timed writes, the latest self-check and tutor feedback. Fit the next step to it. Work on what the self-check rated Not yet: plan the next round with plan_essay, add a tutor notes line naming those criteria so the tutor helps with them, or send a reminder that opens the essay at the right part. When an essay has no question entered, send a reminder that opens its question box, since the outline suggestion and feedback work from it. Other good steps for an essay: questions on each topic it covers that is not secure yet, one topic per prepare_questions call, a line in the tutor notes saying what the essay asks and when it is due, so the tutor helps the student build an argument, and a check on the weakest topic a day or two before it is due.",
       'For an exam or a quiz, aim questions at the shaky and unchecked topics it covers, and schedule a check before it.',
       "Do not repeat a step in the rules plan or in the last week. Use the student's replies to Rawi's questions. Use only the references in the document.",
       'Call every tool you need in one turn. If a tool refuses, fix the call or drop it. If each assessment is already prepared for in these ways, call no tool. Then reply with the one word Done.',

@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, gte, inArray, lt, lte, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gte, inArray, lt, lte, sql, type AnyColumn } from 'drizzle-orm';
 import type { BackendBindings } from '../../config';
 import { databaseUrl, socketDb, type ReadDb, type SocketDb, type Transaction } from '../../db/client';
 import {
@@ -7,6 +7,8 @@ import {
   aiCalls,
   assessments,
   courses,
+  essayDrafts,
+  essayOutlines,
   itemResults,
   plannedSessions,
   plannerState,
@@ -39,7 +41,8 @@ import { listGoals } from './goals';
 import { summaryTask } from './tasks';
 import { act, type Outcome } from './tools';
 import { languageSignals } from './signals';
-import { fingerprintOf, propose, worthAsking, type Situation } from './propose';
+import { fingerprintOf, propose, worthAsking, type EssayState, type Situation } from './propose';
+import type { EssayCheck } from '../../../shared/contracts/essays';
 
 /**
  * The study agent's loop: observe the workspace, decide in code, ask a model for further steps
@@ -87,7 +90,7 @@ export async function observe(db: SocketDb | ReadDb, workspaceId: string, now = 
   const timezone = prefs?.timezone ?? 'UTC',
     today = localISO(now, timezone),
     week = planningWeek(today, planner?.availability);
-  const [courseRows, goals, dated, topicRows, sessionRows, doneRows, mastery, language] = await Promise.all([
+  const [courseRows, goals, dated, topicRows, sessionRows, doneRows, mastery, language, essays] = await Promise.all([
     db
       .select({ id: courses.id, name: courses.name })
       .from(courses)
@@ -100,6 +103,7 @@ export async function observe(db: SocketDb | ReadDb, workspaceId: string, now = 
         courseId: assessments.courseId,
         date: assessments.date,
         content: assessments.content,
+        question: assessments.question,
       })
       .from(assessments)
       .where(and(eq(assessments.workspaceId, workspaceId), gte(assessments.date, today))),
@@ -143,6 +147,7 @@ export async function observe(db: SocketDb | ReadDb, workspaceId: string, now = 
       ),
     topicMastery(db, workspaceId, timezone),
     languageSignals(db, workspaceId, timezone),
+    essayWork(db, workspaceId, today),
   ]);
   const goaled = new Set(goals.flatMap(g => (g.assessmentId ? [g.assessmentId] : [])));
   const policyCourses: PolicyCourse[] = courseRows.map(c => {
@@ -198,6 +203,14 @@ export async function observe(db: SocketDb | ReadDb, workspaceId: string, now = 
           date: a.date!,
           topicIds: a.content.topicIds ?? [],
           weightPercent: a.content.weightPercent,
+          ...(a.content.type === 'essay' && {
+            essay: essayState(
+              a.question,
+              essays.outlines.find(o => o.assessmentId === a.id) ?? null,
+              essays.drafts.filter(d => d.assessmentId === a.id),
+              timezone,
+            ),
+          }),
         })),
       goalAssessment: new Map(
         goals.flatMap(g => (g.courseId === c.courseId && g.assessmentId ? [[g.id, g.assessmentId] as const] : [])),
@@ -237,6 +250,67 @@ export async function observe(db: SocketDb | ReadDb, workspaceId: string, now = 
     }),
   };
   return { observation, decisions, courseNames: new Map(courseRows.map(c => [c.id, c.name])), situation };
+}
+
+/** The outlines and drafts of essays still to come, without the drafts' text. */
+async function essayWork(db: SocketDb | ReadDb, workspaceId: string, today: string) {
+  const upcoming = (assessmentId: AnyColumn) =>
+    and(eq(assessments.workspaceId, workspaceId), eq(assessments.id, assessmentId), gte(assessments.date, today));
+  const [outlines, drafts] = await Promise.all([
+    db
+      .select({
+        assessmentId: essayOutlines.assessmentId,
+        sections: sql<number>`jsonb_array_length(${essayOutlines.content}->'sections')::int`,
+      })
+      .from(essayOutlines)
+      .innerJoin(assessments, upcoming(essayOutlines.assessmentId))
+      .where(eq(essayOutlines.workspaceId, workspaceId)),
+    db
+      .select({
+        assessmentId: essayDrafts.assessmentId,
+        words: essayDrafts.words,
+        startedAt: essayDrafts.startedAt,
+        finishedAt: essayDrafts.finishedAt,
+        check: essayDrafts.check,
+        feedback: sql<number>`jsonb_array_length(${essayDrafts.feedback})::int`,
+      })
+      .from(essayDrafts)
+      .innerJoin(assessments, upcoming(essayDrafts.assessmentId))
+      .where(eq(essayDrafts.workspaceId, workspaceId))
+      .orderBy(desc(essayDrafts.startedAt)),
+  ]);
+  return { outlines, drafts };
+}
+
+/** Where an essay's preparation stands, from its outline and its drafts, newest first. */
+function essayState(
+  question: string | null,
+  outline: { sections: number } | null,
+  drafts: { words: number; startedAt: Date; finishedAt: Date | null; check: EssayCheck | null; feedback: number }[],
+  timezone: string,
+): EssayState {
+  const finished = drafts.filter(d => d.finishedAt);
+  const checked = finished.find(d => d.check);
+  const rated = (score: 1 | 2) =>
+    (checked?.check?.ratings ?? []).flatMap(r =>
+      r.score === score ? (checked!.check!.rubric.find(c => c.id === r.criterionId)?.title ?? []) : [],
+    );
+  return {
+    question,
+    outline,
+    drafts: finished.length,
+    open: drafts.some(d => !d.finishedAt),
+    latest: finished[0] ? { words: finished[0].words, on: localISO(finished[0].startedAt, timezone) } : null,
+    check: checked?.check
+      ? {
+          on: localISO(new Date(checked.check.at), timezone),
+          latestDraft: checked === finished[0],
+          notYet: rated(1),
+          partly: rated(2),
+        }
+      : null,
+    feedback: drafts.reduce((n, d) => n + d.feedback, 0),
+  };
 }
 
 /** Take the workspace's lease for a new run, or null when one is running or the last was too recent. */
