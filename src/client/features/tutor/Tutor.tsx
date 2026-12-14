@@ -1,6 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { toast } from 'sonner';
+import { useQueryClient } from '@tanstack/react-query';
 import {
   ArchiveIcon,
   ArchiveRestoreIcon,
@@ -72,7 +73,7 @@ import type { AiStatusView, ReplyEvent } from '../../../server/api-types';
 import type { ScopeView } from '@shared/contracts/outline';
 import { useApi, useApiAll, useApiPages, useSave, useSeed } from '@/lib/data';
 import { useUnsentGuard } from '@/lib/hooks';
-import { activityKeys, keys } from '@/lib/query';
+import { activityKeys, keys, pathKey } from '@/lib/query';
 import { useArchived, usePageMeta } from '@/lib/shell';
 import { cn } from '@/lib/utils';
 
@@ -484,16 +485,30 @@ export function Tutor() {
   const [live, setLive] = useState<{ op: string; text: string; error?: string; stopping?: boolean } | null>(null);
   const started = useRef<string | null>(null);
   const pendingReply = data.data?.pendingReply ?? null;
+  const qc = useQueryClient();
+  /**
+   * Read the session again once a reply has finished. A reply whose tools did something for later,
+   * such as noting a line for the next sessions, also refreshes what the tutor remembers.
+   */
+  const settle = (replied: string | null) =>
+    data.refetch().then(r => {
+      const reply = r.data?.messages.find(m => m.id === replied);
+      if (r.data && replied && (!reply || reply.provenance?.done?.length))
+        void qc.invalidateQueries({ queryKey: pathKey(`/v1/courses/${r.data.session.courseId}/tutor/notes`) });
+      setLive(prior => (prior?.error ? prior : null));
+    });
   useEffect(() => {
     if (!pendingReply || started.current === pendingReply) return;
     started.current = pendingReply;
     setLive({ op: pendingReply, text: '' });
+    let replied: string | null = null;
     void streamEvents<ReplyEvent>(`/v1/tutor/${id}/reply`, user.id, { operationId: pendingReply }, event => {
       if (event.type === 'delta') setLive(prior => prior && { ...prior, text: prior.text + event.text });
+      else if (event.type === 'done') replied = event.messageId;
       else if (event.type === 'error') setLive(prior => prior && { ...prior, error: event.message });
     })
       .catch(e => setLive(prior => prior && { ...prior, error: String(e instanceof Error ? e.message : e) }))
-      .finally(() => void data.refetch().then(() => setLive(prior => (prior?.error ? prior : null))));
+      .finally(() => void settle(replied));
   }, [pendingReply]); // eslint-disable-line react-hooks/exhaustive-deps
   const row = data.data?.session;
   useUnsentGuard(!!text || !!pending.current || renaming !== null);
@@ -524,7 +539,8 @@ export function Tutor() {
   const ask = (write: Write) => {
     pending.current ??= write;
     const task = pending.current;
-    let saved = false;
+    let saved = false,
+      replied: string | null = null;
     setAsking(true);
     setAskError('');
     started.current = task.body.operationId;
@@ -547,6 +563,7 @@ export function Tutor() {
           pendingReply: light.pendingReply,
         });
       } else if (event.type === 'delta') setLive(prior => prior && { ...prior, text: prior.text + event.text });
+      else if (event.type === 'done') replied = event.messageId;
       else if (event.type === 'error') setLive(prior => prior && { ...prior, error: event.message });
     })
       .catch(e => {
@@ -559,7 +576,7 @@ export function Tutor() {
       })
       .finally(() => {
         setAsking(false);
-        if (saved) void data.refetch().then(() => setLive(prior => (prior?.error ? prior : null)));
+        if (saved) void settle(replied);
       });
   };
   const busy = asking || save.busy || !!pending.current || !!pendingReply || !!live;
