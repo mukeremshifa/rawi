@@ -1300,7 +1300,7 @@ export async function latestCheck(
 /** What a reply's tools did, and whether it taught a topic no reading covers. */
 type Turn = { effects: TurnEffects; uncovered: boolean };
 
-/** Sources shown with a reply that cited none, so the student still sees where material came from. */
+/** Sources shown with a reply that cited none, when retrieval found the question covered, so the student still sees where material came from. */
 const ATTACHED_SOURCES = 3;
 
 /** `cancelled` was stopped by the student and `interrupted` was cut off. Both keep what arrived. */
@@ -1337,9 +1337,11 @@ async function publish(
     if (turn?.uncovered && checked.grounding === 'insufficient') checked.grounding = 'general';
     if (!checked.text) throw new ApiError(502, 'ai_invalid', 'No readable tutor reply was returned.');
     const cite = (p: Passage) => ({ materialId: p.materialId, versionId: p.versionId, blockIds: p.blockIds });
+    // Only when retrieval found the question covered, and only passages from what the student is
+    // working on. A partial verdict means the passages may not answer the question, so none are shown.
     const attached =
-      !checked.citations.length && (verdict === 'sufficient' || verdict === 'partial')
-        ? passages.filter(p => !p.earlier).slice(0, ATTACHED_SOURCES)
+      !checked.citations.length && verdict === 'sufficient'
+        ? passages.filter(p => !p.earlier && p.inScope && !p.otherCourse).slice(0, ATTACHED_SOURCES)
         : [];
     // The reply goes beyond the scope only when a passage it cites lies outside it. Retrieval may have
     // found such passages, but a reply that cites only the scope's own sections stays inside it.
