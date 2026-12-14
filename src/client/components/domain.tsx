@@ -17,7 +17,7 @@ import type {
   SessionActivity,
   SourceRef,
 } from '@shared/domain/types';
-import { localISO } from '@shared/domain/planner';
+import { daysBetweenDates, localISO } from '@shared/domain/planner';
 
 import { cn } from '@/lib/utils';
 
@@ -144,8 +144,13 @@ export function formatDate(iso: string): string {
   });
 }
 
-export function formatRelative(iso: string): string {
-  const days = Math.floor((Date.now() - new Date(iso).getTime()) / (1000 * 60 * 60 * 24));
+/**
+ * "Today", "Yesterday", "3 days ago": calendar days between a moment and now, not 24-hour spans, so a run
+ * at 9:00 yesterday is "Yesterday" even at 2:00 today. `timezone` is the workspace's, as the server reads
+ * the day. Without it, this device's calendar is used.
+ */
+export function formatRelative(iso: string, timezone?: string, now: Date = new Date()): string {
+  const days = daysBetweenDates(localISO(iso, timezone), localISO(now, timezone));
   if (days <= 0) return 'Today';
   if (days === 1) return 'Yesterday';
   if (days < 7) return `${days} days ago`;
@@ -154,8 +159,8 @@ export function formatRelative(iso: string): string {
 }
 
 /** `formatRelative` for the middle of a sentence: "started today", but "started Nov 2, 2026". */
-export function formatRelativeInline(iso: string): string {
-  const text = formatRelative(iso);
+export function formatRelativeInline(iso: string, timezone?: string): string {
+  const text = formatRelative(iso, timezone);
   return /^(Today|Yesterday|Last week|\d+ days ago)$/.test(text) ? text.charAt(0).toLowerCase() + text.slice(1) : text;
 }
 
