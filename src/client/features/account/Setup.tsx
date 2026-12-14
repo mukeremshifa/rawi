@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState, type DragEvent, type ReactNode } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { CheckIcon, FileTextIcon, UploadIcon, XIcon } from 'lucide-react';
+import type { OutlineView } from '@shared/contracts/outline';
 import type { Course, Me, Preferences } from '@shared/contracts/workspace';
 import type { AssessmentType, Availability, Weekday } from '@shared/domain/types';
 import type { PlannerView } from '../../../server/api-types';
 
 import { Logo } from '@/components/Logo';
-import { ASSESSMENT_LABEL } from '@/components/domain';
+import { ASSESSMENT_LABEL, formatDate } from '@/components/domain';
 import { Button } from '@/components/ui/button';
 import { DateField } from '@/components/ui/date-field';
 import { Field, FieldError } from '@/components/ui/field';
@@ -32,7 +33,15 @@ import { browserZone, cn } from '@/lib/utils';
  */
 type Step = 'course' | 'material' | 'reading' | 'deadline' | 'times';
 type Added = { title: string; kind: 'syllabus' | 'reading' };
-type Deadline = { id: string; title: string; type: AssessmentType; date: string; saved?: string };
+/** The next deadline: one the syllabus lists (`pick`), or one the student names, saved under `ownId`. */
+type Deadline = {
+  ownId: string;
+  pick: string | null;
+  title: string;
+  type: AssessmentType;
+  date: string;
+  saved?: string;
+};
 const STEPS: { step: Step; label: string }[] = [
   { step: 'course', label: 'Course' },
   { step: 'material', label: 'Syllabus or reading' },
@@ -79,7 +88,8 @@ export function Setup({ onSaved }: { onSaved: (account: Me) => void }) {
   const [course, setCourse] = useState<Course | null>(null);
   const [added, setAdded] = useState<Added[]>([]);
   const [deadline, setDeadline] = useState<Deadline>(() => ({
-    id: crypto.randomUUID(),
+    ownId: crypto.randomUUID(),
+    pick: null,
     title: '',
     type: 'midterm',
     date: '',
@@ -250,6 +260,7 @@ export function Setup({ onSaved }: { onSaved: (account: Me) => void }) {
         {step === 'deadline' && course && (
           <DeadlineStep
             course={course}
+            syllabus={added[0]?.kind === 'syllabus' || !!course.syllabusMaterialId}
             draft={deadline}
             onDraft={setDeadline}
             onBack={() => setStep(added[0]?.kind === 'syllabus' ? 'reading' : 'material')}
@@ -386,10 +397,10 @@ function MaterialStep({
         await request(
           `/v1/courses/${course.id}/materials`,
           account.user.id,
-          { id: materialId, title: title.trim(), kind: 'reading', attribution: '', text, format: 'md' },
+          { id: materialId, title: title.trim(), kind, attribution: '', text, format: 'md' },
           'POST',
         );
-        onAdded({ title: title.trim(), kind: 'reading' });
+        onAdded({ title: title.trim(), kind });
       }
     } catch (e) {
       setError(errorMessage(e));
@@ -425,7 +436,7 @@ function MaterialStep({
       title={second ? 'Add a first reading too' : 'Add your syllabus or a first reading'}
       description={
         second
-          ? 'Rawi has your syllabus for the topics and deadlines. It teaches from readings, so with one it can plan sessions from your first week.'
+          ? 'Rawi has your syllabus for the topics and deadlines. With a reading the tutor teaches from your course. Without one it teaches from general knowledge and says so.'
           : 'Rawi reads it and works out the topics of the course. Reading takes about half a minute, and it starts while you finish setting up.'
       }
       error={error}
@@ -513,26 +524,6 @@ function MaterialStep({
             </div>
           )}
           {problem && <FieldError>{problem}</FieldError>}
-          {!syllabusTaken && (
-            <div className="flex flex-col gap-1.5">
-              <span id="setup-kind" className="text-sm font-medium">
-                What is it?
-              </span>
-              <RadioCards
-                aria-labelledby="setup-kind"
-                value={kind}
-                onValueChange={setKind}
-                options={[
-                  {
-                    value: 'syllabus',
-                    label: 'The syllabus',
-                    description: 'Rawi reads the topics, weeks and assessments from it.',
-                  },
-                  { value: 'reading', label: 'A reading', description: 'A chapter, article, notes or slides.' },
-                ]}
-              />
-            </div>
-          )}
         </>
       ) : (
         <>
@@ -541,7 +532,7 @@ function MaterialStep({
               maxLength={200}
               value={title}
               onChange={e => setTitle(e.target.value)}
-              placeholder="Week 1 reading"
+              placeholder={kind === 'syllabus' ? 'Course syllabus' : 'Week 1 reading'}
             />
           </Field>
           <Field label="Text" required description="Plain text or Markdown, as long as you like.">
@@ -553,51 +544,128 @@ function MaterialStep({
           </Field>
         </>
       )}
+      {/* A syllabus copied from a course website is pasted, so both ways ask what it is. */}
+      {!syllabusTaken && (
+        <div className="flex flex-col gap-1.5">
+          <span id="setup-kind" className="text-sm font-medium">
+            What is it?
+          </span>
+          <RadioCards
+            aria-labelledby="setup-kind"
+            value={kind}
+            onValueChange={setKind}
+            options={[
+              {
+                value: 'syllabus',
+                label: 'The syllabus',
+                description: 'Rawi reads the topics, weeks and assessments from it.',
+              },
+              { value: 'reading', label: 'A reading', description: 'A chapter, article, notes or slides.' },
+            ]}
+          />
+        </div>
+      )}
     </StepFrame>
   );
 }
 
-/** The next exam or deadline, if there is one. Saved as the course's assessment, so the agent plans toward it. */
+/** "Essay 1" and "essay 1." name the same assessment, as the syllabus reader matches them. */
+const sameTitle = (a: string, b: string) => {
+  const normal = (t: string) =>
+    t
+      .toLowerCase()
+      .replace(/[^\p{L}\p{N}]+/gu, ' ')
+      .trim();
+  return normal(a) === normal(b);
+};
+
+/**
+ * The next exam or deadline, if there is one. Saved as the course's assessment, so the agent plans
+ * toward it. When the syllabus lists assessments the student dates one of those, so the course never
+ * holds the same essay twice: once dated by the student and once weighted by the syllabus.
+ */
 function DeadlineStep({
   course,
+  syllabus,
   draft,
   onDraft,
   onBack,
   onDone,
 }: {
   course: Course;
+  /** A syllabus was added, so its assessments may still arrive while this step is open. */
+  syllabus: boolean;
   draft: Deadline;
   onDraft: (draft: Deadline) => void;
   onBack: () => void;
   onDone: () => void;
 }) {
   const account = useAccount();
-  const { id, title, type, date } = draft;
+  const [poll, setPoll] = useState(syllabus);
+  const outline = useApi<OutlineView>(syllabus ? `/v1/courses/${course.id}/outline` : null, {
+    refetchInterval: poll ? 3000 : undefined,
+  });
+  const view = outline.data;
+  const status = view?.syllabus?.version?.status;
+  const [opened] = useState(() => Date.now());
+  // Wait while the syllabus uploads, converts and is read, for three minutes at most.
+  const reading =
+    syllabus &&
+    Date.now() - opened < 180_000 &&
+    (!view || !view.syllabus || status === 'pending' || status === 'processing' || view.pending === 'read_syllabus');
+  useEffect(() => setPoll(reading), [reading]);
+  const listed = (view?.assessments ?? [])
+    .filter(a => a.source)
+    .sort(
+      (a, b) =>
+        (a.date ?? '9999').localeCompare(b.date ?? '9999') ||
+        a.createdAt.localeCompare(b.createdAt) ||
+        a.title.localeCompare(b.title, undefined, { numeric: true }),
+    );
+  const picked = listed.find(a => a.id === draft.pick);
+  // A title typed by hand that the syllabus also lists dates the listed one.
+  const match = picked ?? listed.find(a => sameTitle(a.title, draft.title));
+  const title = match?.title ?? draft.title.trim();
+  const type = match?.type ?? draft.type;
+  const { date } = draft;
+  const id = match?.id ?? draft.ownId;
   const set = (patch: Partial<Deadline>) => onDraft({ ...draft, ...patch });
   // The same id each time, so coming back and saving again changes the one assessment.
-  const unchanged = draft.saved === JSON.stringify([title.trim(), type, date]);
+  const unchanged = draft.saved === JSON.stringify([id, title, type, date]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   useUnsentGuard(busy);
+  const choose = (value: string) => {
+    const a = listed.find(x => x.id === value);
+    set({ pick: a?.id ?? null, date: draft.date || a?.date || '' });
+  };
   const submit = async () => {
     if (unchanged) return onDone();
     setBusy(true);
     setError('');
     try {
+      // A listed assessment keeps what the syllabus says about it, its weight and topics, and gains the date.
+      const assessment = match
+        ? {
+            title,
+            type,
+            date,
+            topicIds: match.topicIds,
+            ...(match.time ? { time: match.time } : {}),
+            ...(match.durationMinutes ? { durationMinutes: match.durationMinutes } : {}),
+            ...(match.weightPercent !== undefined ? { weightPercent: match.weightPercent } : {}),
+            ...(match.notes ? { notes: match.notes } : {}),
+          }
+        : { title, type, date, topicIds: [] };
       await plannerWrite(account.user.id, revision =>
         request(
           `/v1/courses/${course.id}/assessments`,
           account.user.id,
-          {
-            operationId: crypto.randomUUID(),
-            expectedRevision: revision,
-            id,
-            assessment: { title: title.trim(), type, date, topicIds: [] },
-          },
+          { operationId: crypto.randomUUID(), expectedRevision: revision, id, assessment },
           'PUT',
         ),
       );
-      onDraft({ ...draft, saved: JSON.stringify([title.trim(), type, date]) });
+      onDraft({ ...draft, saved: JSON.stringify([id, title, type, date]) });
       onDone();
     } catch (e) {
       setError(errorMessage(e));
@@ -620,36 +688,77 @@ function DeadlineStep({
               Skip
             </Button>
           )}
-          <Button size="lg" type="submit" loading={busy} disabled={!title.trim() || !date}>
+          <Button size="lg" type="submit" loading={busy} disabled={!title || !date}>
             Next
           </Button>
         </>
       }
     >
-      <Field label="What it is">
-        <Input
-          maxLength={200}
-          value={title}
-          onChange={e => set({ title: e.target.value })}
-          placeholder="Midterm exam"
-        />
-      </Field>
-      <div className="grid gap-gutter sm:grid-cols-2">
-        <Field label="Kind" htmlFor="setup-type">
-          <Select
-            id="setup-type"
-            value={type}
-            onValueChange={v => set({ type: v as AssessmentType })}
-            options={(Object.keys(ASSESSMENT_LABEL) as AssessmentType[]).map(t => ({
-              value: t,
-              label: ASSESSMENT_LABEL[t],
-            }))}
+      {reading && (
+        <p className="text-muted-foreground flex items-center gap-snug text-base" aria-live="polite">
+          <span className="bg-primary size-2 shrink-0 animate-pulse rounded-full" aria-hidden />
+          Rawi is still reading your syllabus. The assessments it lists appear here, so you can date one.
+        </p>
+      )}
+      {listed.length > 0 && (
+        <div className="flex flex-col gap-1.5">
+          <span id="setup-assessment" className="text-sm font-medium">
+            Your syllabus lists these. Which comes next?
+          </span>
+          <RadioCards
+            aria-labelledby="setup-assessment"
+            columns={1}
+            value={draft.pick ?? 'own'}
+            onValueChange={choose}
+            options={[
+              ...listed.map(a => ({
+                value: a.id,
+                label: a.title,
+                description: [
+                  ASSESSMENT_LABEL[a.type],
+                  a.weightPercent !== undefined ? `${a.weightPercent}% of the grade` : '',
+                  a.date ? formatDate(`${a.date}T12:00:00`) : 'no date yet',
+                ]
+                  .filter(Boolean)
+                  .join(' · '),
+              })),
+              { value: 'own', label: 'Something else', description: 'An exam or deadline the syllabus does not list.' },
+            ]}
           />
-        </Field>
-        <Field label="Date">
-          <DateField value={date} onValueChange={d => set({ date: d })} min={today()} />
-        </Field>
-      </div>
+        </div>
+      )}
+      {!picked && (
+        <>
+          <Field label="What it is">
+            <Input
+              maxLength={200}
+              value={draft.title}
+              onChange={e => set({ title: e.target.value })}
+              placeholder="Midterm exam"
+            />
+          </Field>
+          {match ? (
+            <p className="text-muted-foreground text-sm">
+              Your syllabus lists {match.title}, so the date goes on that one.
+            </p>
+          ) : (
+            <Field label="Kind" htmlFor="setup-type">
+              <Select
+                id="setup-type"
+                value={draft.type}
+                onValueChange={v => set({ type: v as AssessmentType })}
+                options={(Object.keys(ASSESSMENT_LABEL) as AssessmentType[]).map(t => ({
+                  value: t,
+                  label: ASSESSMENT_LABEL[t],
+                }))}
+              />
+            </Field>
+          )}
+        </>
+      )}
+      <Field label="Date">
+        <DateField value={date} onValueChange={d => set({ date: d })} min={today()} />
+      </Field>
     </StepFrame>
   );
 }

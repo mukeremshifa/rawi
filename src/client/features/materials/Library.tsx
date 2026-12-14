@@ -3,7 +3,7 @@ import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { toast } from 'sonner';
 import { ArchiveIcon, ArchiveRestoreIcon, BookOpenIcon, FileIcon, PlusIcon, UploadIcon } from 'lucide-react';
 import type { z } from 'zod';
-import { createMaterialInput, materialFields, type Material } from '@shared/contracts/materials';
+import { createMaterialInput, type Material } from '@shared/contracts/materials';
 import type { CourseDetail } from '@shared/contracts/workspace';
 
 import { MATERIAL_KIND_LABEL, VERSION_STATUS_LABEL, formatRelative } from '@/components/domain';
@@ -44,9 +44,11 @@ import { useApi, useApiPages, useSave } from '@/lib/data';
 import { useUnsentGuard } from '@/lib/hooks';
 import { keys } from '@/lib/query';
 
-type Fields = z.infer<typeof materialFields>;
+type Fields = Pick<z.infer<typeof createMaterialInput>, 'title' | 'kind' | 'attribution'>;
 type Staging = ReturnType<typeof useStaging>;
 const KINDS = (['reading', 'slides', 'other'] as const).map(value => ({ value, label: MATERIAL_KIND_LABEL[value] }));
+/** A course without a syllabus can take pasted text as its syllabus, such as one copied from a course website. */
+const WITH_SYLLABUS = [...KINDS, { value: 'syllabus' as const, label: MATERIAL_KIND_LABEL.syllabus }];
 const converting = (m: Material) => m.status === 'pending' || m.status === 'processing';
 
 /** Whether files are being dragged anywhere over the window. */
@@ -120,7 +122,10 @@ export function Materials() {
   const setAdding = (open: boolean) => {
     const next = new URLSearchParams(params);
     if (open) next.set('add', '1');
-    else next.delete('add');
+    else {
+      next.delete('add');
+      next.delete('paste');
+    }
     setParams(next, { replace: true });
   };
   const dragging = useFileDrag(files => {
@@ -338,10 +343,13 @@ export function Materials() {
         onOpenChange={setAdding}
         staging={staging}
         dragging={dragging}
-        onSaved={materialId => {
+        syllabusOpen={!!outline.data && !outline.data.course.syllabusMaterialId}
+        pasteSyllabus={params.get('paste') === 'syllabus'}
+        onSaved={saved => {
           setAdding(false);
           void pages.refetch();
-          navigate(`/materials/${materialId}`);
+          // A syllabus is read on the course page, where its topics and assessments appear.
+          navigate(saved.kind === 'syllabus' ? `/course/${id}` : `/materials/${saved.id}`);
         }}
       />
     </Page>
@@ -371,13 +379,19 @@ function AddMaterialSheet({
   onSaved,
   staging,
   dragging,
+  syllabusOpen,
+  pasteSyllabus,
 }: {
   courseId: string;
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  onSaved: (materialId: string) => void;
+  onSaved: (material: Material) => void;
   staging: Staging;
   dragging: boolean;
+  /** The course has no syllabus yet, so pasted text may be it. */
+  syllabusOpen: boolean;
+  /** Opened from the course page's syllabus card to paste one. */
+  pasteSyllabus: boolean;
 }) {
   const queue = useUploadQueue();
   const [mode, setMode] = useState<'files' | 'paste'>('files');
@@ -400,6 +414,11 @@ function AddMaterialSheet({
   useEffect(() => {
     if (open && staging.staged.length) setMode('files');
   }, [open, staging.staged.length]);
+  useEffect(() => {
+    if (!open || !pasteSyllabus || !syllabusOpen) return;
+    setMode('paste');
+    setFields(f => (f.title || f.attribution ? f : { ...f, kind: 'syllabus' }));
+  }, [open, pasteSyllabus, syllabusOpen]);
 
   const submitText = () => {
     const parsed = createMaterialInput.safeParse(submitted ?? { ...fields, id: createId, text, format });
@@ -415,11 +434,12 @@ function AddMaterialSheet({
       { path: `/v1/courses/${courseId}/materials`, body: parsed.data },
       {
         id: `material:${parsed.data.id}`,
-        invalidate: [keys.course(courseId).materials],
+        // A syllabus changes the course itself: its slot, and the topics and assessments read from it.
+        invalidate: [parsed.data.kind === 'syllabus' ? keys.course(courseId).all : keys.course(courseId).materials],
         onSuccess: saved => {
           allow();
           resetText();
-          onSaved(saved.id);
+          onSaved(saved);
         },
       },
     );
@@ -516,11 +536,16 @@ function AddMaterialSheet({
                     onChange={e => setFields({ ...fields, title: e.target.value })}
                   />
                 </Field>
-                <Field label="Kind">
+                <Field
+                  label="Kind"
+                  description={
+                    fields.kind === 'syllabus' ? 'Rawi reads the topics, weeks and assessments from it.' : undefined
+                  }
+                >
                   <Select
                     value={fields.kind}
                     onValueChange={kind => setFields({ ...fields, kind: kind as Fields['kind'] })}
-                    options={KINDS}
+                    options={syllabusOpen || fields.kind === 'syllabus' ? WITH_SYLLABUS : KINDS}
                   />
                 </Field>
                 <Field label="Source" optional description="Author and title, so citations can name it.">

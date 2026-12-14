@@ -557,6 +557,15 @@ function SyllabusSlot({
       {moving.map(item => (
         <QueueRow key={item.id} item={item} />
       ))}
+      {!syllabus && !moving.length && (
+        <p className="text-muted-foreground text-sm">
+          A syllabus on a web page can be{' '}
+          <Link className="text-foreground underline" to={`/course/${view.course.id}/materials?add=1&paste=syllabus`}>
+            pasted as text
+          </Link>
+          .
+        </p>
+      )}
       {syllabus && !moving.length && (
         <div className="flex flex-wrap items-center gap-x-snug gap-y-1">
           <FileTextIcon className="text-muted-foreground size-4 shrink-0" aria-hidden />

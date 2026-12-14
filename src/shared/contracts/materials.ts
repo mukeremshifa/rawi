@@ -15,8 +15,14 @@ export const sourceText = z
   .min(1)
   .max(1048576)
   .refine(text => text.trim().length > 0);
+// Pasted text may be the syllabus too, when the course has none yet.
 export const createMaterialInput = materialFields
-  .extend({ id: uuid, text: sourceText, format: z.enum(['txt', 'md']) })
+  .extend({
+    kind: z.enum(['reading', 'slides', 'other', 'syllabus']),
+    id: uuid,
+    text: sourceText,
+    format: z.enum(['txt', 'md']),
+  })
   .strict();
 export const materialPatch = materialFields
   .partial()
