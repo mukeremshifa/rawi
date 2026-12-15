@@ -170,5 +170,30 @@ export function finishTutorText(
             : usedPassages || verdict === 'partial'
               ? 'mixed'
               : 'general';
-  return { text: text.trim(), citations, dropped, unsupported, grounding, supportedShare: share };
+  // The label above the reply already says it goes beyond the materials. A short uncited sentence
+  // that only says so again, such as "This is general knowledge, not from your notes.", is dropped.
+  // Models keep adding one whatever the prompt asks.
+  if (grounding === 'general' || grounding === 'mixed')
+    sentences.forEach((s, i) => {
+      if (!cites(kept[i]) && s.split(/\s+/).length <= 20 && SOURCE_NOTE.test(s.trim()) && BEYOND.test(s))
+        text = text.replace(kept[i]!, () => '');
+    });
+  return {
+    text: text
+      .replace(/[ \t]+\n/g, '\n')
+      .replace(/\n{3,}/g, '\n\n')
+      .replace(/[ \t]{2,}/g, ' ')
+      .trim(),
+    citations,
+    dropped,
+    unsupported,
+    grounding,
+    supportedShare: share,
+  };
 }
+
+/** A sentence about where the reply comes from rather than about the subject. */
+const SOURCE_NOTE = new RegExp(
+  "^\\W*(?:note:|please note|this|that|these|the above|the rest|the remainder|your (?:course )?(?:notes|materials|reading)|the (?:notes|materials|reading)|it (?:is|comes|draws|relies)|i(?:'m| am) (?:drawing|going|relying))\\b",
+  'i',
+);

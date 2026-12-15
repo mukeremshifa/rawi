@@ -89,13 +89,14 @@ export const ROUTES: Route[] = [
     { input: 0.1, cacheWrite: 0, cacheRead: 0.01, output: 0.5, perImage: 0.1 * IMAGE_TOKENS },
     { cache: 'implicit', vision: true, temperature: false, reasoning: 'none' },
   ),
-  // Escalation, and the fallback for student writing when the workhorse is down.
+  // Escalation, and the fallback for student writing when the workhorse is down. Its endpoint refuses
+  // reasoning turned off ("Reasoning is mandatory"), so it thinks a little.
   openrouter(
     'claude-sonnet-5.5',
     'anthropic/claude-sonnet-5.5',
     ['amazon-bedrock'],
     { input: 2, cacheWrite: 2.5, cacheRead: 0.1, output: 10, perImage: 2 * IMAGE_TOKENS },
-    { cache: 'explicit', vision: true, structured: 'tool', student: true, temperature: false, reasoning: 'none' },
+    { cache: 'explicit', vision: true, structured: 'tool', student: true, temperature: false, reasoning: 'low' },
   ),
   // A cheap open-weight fallback for course material when both workhorses are down.
   openrouter(

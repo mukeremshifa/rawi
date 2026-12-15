@@ -376,7 +376,8 @@ const summaryTask: Task<{ language: Language; prior: string | null; turns: { rol
     name: 'tutor.summarise',
     promptVersion: TUTOR_PROMPT_VERSION,
     temperature: 0,
-    needs: { skill: 'extract', data: 'student', lane: 'background', maxOutput: 300, cache: 'none' },
+    // 120 words of Arabic inside a tool call can pass 300 tokens.
+    needs: { skill: 'extract', data: 'student', lane: 'background', maxOutput: 700, cache: 'none' },
     language: i => i.language,
     build: i => ({
       system: [
