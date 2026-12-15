@@ -169,7 +169,8 @@ const states = (text: string, answer: number) =>
 export function checkTemplate(t: NumericTemplate): string[] {
   const out: string[] = [];
   const names = t.params.map(p => p.name);
-  if (!t.params.length || t.params.length > 4 || new Set(names).size !== names.length) out.push('params');
+  // Six, so a small data set worked through by hand, such as five values and their mean, fits.
+  if (!t.params.length || t.params.length > 6 || new Set(names).size !== names.length) out.push('params');
   if (t.params.some(p => !(p.step > 0) || !(p.max >= p.min) || (p.max - p.min) / p.step > 10_000)) out.push('ranges');
   if (names.some(n => !t.stem.includes(`{${n}}`))) out.push('stem_params');
   if (!Number.isInteger(t.decimals) || t.decimals < 0 || t.decimals > 4) out.push('decimals');
