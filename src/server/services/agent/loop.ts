@@ -41,7 +41,8 @@ import { listGoals } from './goals';
 import { summaryTask } from './tasks';
 import { act, type Outcome } from './tools';
 import { languageSignals } from './signals';
-import { fingerprintOf, propose, worthAsking, type EssayState, type Situation } from './propose';
+import { CONSULT_WITHIN, fingerprintOf, propose, worthAsking, type EssayState, type Situation } from './propose';
+import { weekFitNow } from '../planning';
 import type { EssayCheck } from '../../../shared/contracts/essays';
 
 /**
@@ -90,65 +91,69 @@ export async function observe(db: SocketDb | ReadDb, workspaceId: string, now = 
   const timezone = prefs?.timezone ?? 'UTC',
     today = localISO(now, timezone),
     week = planningWeek(today, planner?.availability);
-  const [courseRows, goals, dated, topicRows, sessionRows, doneRows, mastery, language, essays] = await Promise.all([
-    db
-      .select({ id: courses.id, name: courses.name })
-      .from(courses)
-      .where(and(eq(courses.workspaceId, workspaceId), eq(courses.archived, false)))
-      .orderBy(asc(courses.createdAt)),
-    listGoals(db, workspaceId),
-    db
-      .select({
-        id: assessments.id,
-        courseId: assessments.courseId,
-        date: assessments.date,
-        content: assessments.content,
-        question: assessments.question,
-      })
-      .from(assessments)
-      .where(and(eq(assessments.workspaceId, workspaceId), gte(assessments.date, today))),
-    db
-      .select({ id: topics.id, courseId: topics.courseId, title: topics.title })
-      .from(topics)
-      .where(eq(topics.workspaceId, workspaceId)),
-    db
-      .select({
-        id: plannedSessions.id,
-        courseId: plannedSessions.courseId,
-        date: plannedSessions.date,
-        status: plannedSessions.status,
-        title: sql<string>`${plannedSessions.content}->>'title'`,
-      })
-      .from(plannedSessions)
-      .where(
-        and(
-          eq(plannedSessions.workspaceId, workspaceId),
-          gte(plannedSessions.date, addDays(today, -7)),
-          lte(plannedSessions.date, addDays(week, 6)),
+  const hasAvailability = !!planner?.availability.windows.length;
+  const [courseRows, goals, dated, topicRows, sessionRows, doneRows, mastery, language, essays, fit] =
+    await Promise.all([
+      db
+        .select({ id: courses.id, name: courses.name })
+        .from(courses)
+        .where(and(eq(courses.workspaceId, workspaceId), eq(courses.archived, false)))
+        .orderBy(asc(courses.createdAt)),
+      listGoals(db, workspaceId),
+      db
+        .select({
+          id: assessments.id,
+          courseId: assessments.courseId,
+          date: assessments.date,
+          content: assessments.content,
+          question: assessments.question,
+        })
+        .from(assessments)
+        .where(and(eq(assessments.workspaceId, workspaceId), gte(assessments.date, today))),
+      db
+        .select({ id: topics.id, courseId: topics.courseId, title: topics.title })
+        .from(topics)
+        .where(eq(topics.workspaceId, workspaceId)),
+      db
+        .select({
+          id: plannedSessions.id,
+          courseId: plannedSessions.courseId,
+          date: plannedSessions.date,
+          status: plannedSessions.status,
+          title: sql<string>`${plannedSessions.content}->>'title'`,
+        })
+        .from(plannedSessions)
+        .where(
+          and(
+            eq(plannedSessions.workspaceId, workspaceId),
+            gte(plannedSessions.date, addDays(today, -7)),
+            lte(plannedSessions.date, addDays(week, 6)),
+          ),
         ),
-      ),
-    db
-      .select({
-        key: agentActions.key,
-        tool: agentActions.tool,
-        reason: agentActions.reason,
-        status: agentActions.status,
-        input: agentActions.input,
-        courseId: agentActions.courseId,
-        at: agentActions.at,
-      })
-      .from(agentActions)
-      .where(
-        and(
-          eq(agentActions.workspaceId, workspaceId),
-          inArray(agentActions.status, ['done', 'skipped']),
-          gte(agentActions.at, new Date(now.getTime() - MEMORY_DAYS * 86_400_000)),
+      db
+        .select({
+          key: agentActions.key,
+          tool: agentActions.tool,
+          reason: agentActions.reason,
+          status: agentActions.status,
+          input: agentActions.input,
+          courseId: agentActions.courseId,
+          at: agentActions.at,
+        })
+        .from(agentActions)
+        .where(
+          and(
+            eq(agentActions.workspaceId, workspaceId),
+            inArray(agentActions.status, ['done', 'skipped']),
+            gte(agentActions.at, new Date(now.getTime() - MEMORY_DAYS * 86_400_000)),
+          ),
         ),
-      ),
-    topicMastery(db, workspaceId, timezone),
-    languageSignals(db, workspaceId, timezone),
-    essayWork(db, workspaceId, today),
-  ]);
+      topicMastery(db, workspaceId, timezone),
+      languageSignals(db, workspaceId, timezone),
+      essayWork(db, workspaceId, today),
+      // Whether the week's plan still fits, which needs study times to say.
+      hasAvailability ? weekFitNow(db, workspaceId, week, now) : undefined,
+    ]);
   const goaled = new Set(goals.flatMap(g => (g.assessmentId ? [g.assessmentId] : [])));
   const policyCourses: PolicyCourse[] = courseRows.map(c => {
     const own = sessionRows.filter(s => s.courseId === c.id);
@@ -182,9 +187,9 @@ export async function observe(db: SocketDb | ReadDb, workspaceId: string, now = 
       glossaryReady: lang?.glossaryReady ?? false,
     };
   });
-  const hasAvailability = !!planner?.availability.windows.length;
   const done = new Set(doneRows.map(r => r.key));
-  const decisions = decide({ today, weekStart: week, hasAvailability, courses: policyCourses, done });
+  const notes: string[] = [];
+  const decisions = decide({ today, weekStart: week, hasAvailability, courses: policyCourses, done, fit }, notes);
   const since = (days: number) => now.getTime() - days * 86_400_000;
   const situation: Situation = {
     today,
@@ -248,6 +253,7 @@ export async function observe(db: SocketDb | ReadDb, workspaceId: string, now = 
         languageSupported: c.languageSupportCount,
       };
     }),
+    notes: [...new Set(notes)],
   };
   return { observation, decisions, courseNames: new Map(courseRows.map(c => [c.id, c.name])), situation };
 }
@@ -303,6 +309,7 @@ function essayState(
     latest: finished[0] ? { words: finished[0].words, on: localISO(finished[0].startedAt, timezone) } : null,
     check: checked?.check
       ? {
+          at: checked.check.at,
           on: localISO(new Date(checked.check.at), timezone),
           latestDraft: checked === finished[0],
           notYet: rated(1),
@@ -359,7 +366,10 @@ export async function runAgentWith(env: BackendBindings, db: SocketDb, workspace
     const { observation, decisions: rules, courseNames, situation } = await observe(db, workspaceId);
     // The model is asked when something is coming up and the situation changed since it last looked.
     let decisions = rules;
-    if (worthAsking(situation)) {
+    const notes = (observation.notes ??= []);
+    if (!worthAsking(situation))
+      notes.push(`Nothing is due in the next ${CONSULT_WITHIN} days, so the AI was not asked for further steps.`);
+    else {
       const fingerprint = await fingerprintOf(situation);
       const [seen] = await db
         .select({ id: agentRuns.id })
@@ -384,7 +394,8 @@ export async function runAgentWith(env: BackendBindings, db: SocketDb, workspace
           fallback: proposal.fallback,
           fingerprint,
         };
-      }
+      } else
+        notes.push('Nothing has changed since the AI last looked, less than a day ago, so it was not asked again.');
     }
     await db.update(agentRuns).set({ observation }).where(eq(agentRuns.id, runId));
     const taken: { tool: Decision['tool']; status: Outcome['status']; reason: string; outcome: string }[] = [];

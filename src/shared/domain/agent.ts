@@ -1,6 +1,6 @@
 import type { AgentTool } from '../contracts/agent';
 import type { Availability } from './types';
-import { addDays, daysBetweenDates, weekDates, weekStart, windowsForDate } from './planner';
+import { addDays, daysBetweenDates, weekDates, weekStart, windowsForDate, type WeekFit } from './planner';
 
 /**
  * The agent's policy: what to do next, decided in code from what it observed. Each decision names
@@ -53,6 +53,8 @@ export interface PolicyInput {
   courses: PolicyCourse[];
   /** Keys acted on before, so nothing repeats. */
   done: Set<string>;
+  /** How the planning week's sessions compare with a plan made now. Absent without study times. */
+  fit?: WeekFit;
 }
 export interface Decision {
   tool: AgentTool;
@@ -116,6 +118,12 @@ const COUNTDOWN = [14, 7, 3, 1];
 const UNAIDED_AFTER = 3;
 /** Results with language support in a fortnight before Rawi offers a glossary. */
 const GLOSSARY_AFTER = 2;
+/**
+ * How many more sessions a plan made now would give the next assessment before Rawi plans the
+ * week again. One is noise from a topic changing level, and replanning for it would move sessions
+ * the student may already have in mind.
+ */
+const REPLAN_GAP = 2;
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 /** A calendar date as people write it, such as 29 November. */
@@ -123,7 +131,11 @@ export const dayName = (date: string) =>
   new Date(`${date}T12:00:00Z`).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', timeZone: 'UTC' });
 export const inDays = (n: number) => (n === 0 ? 'today' : n === 1 ? 'tomorrow' : `in ${n} days`);
 
-export function decide(input: PolicyInput): Decision[] {
+/**
+ * The rules' plan for a run. `notes` receives, in plain sentences, what the rules looked at and
+ * found no need to act on, so a run that does nothing can say why.
+ */
+export function decide(input: PolicyInput, notes: string[] = []): Decision[] {
   const out: Decision[] = [];
   const add = (d: Decision) => {
     if (input.done.has(d.key) || out.some(o => o.key === d.key)) return;
@@ -135,9 +147,14 @@ export function decide(input: PolicyInput): Decision[] {
   /** Whether any course gives a reason to plan: a goal, a dated assessment, or topics with nothing planned. */
   let planFor = false;
   /** Question preparation, run nearest first across courses once every course is seen. */
-  const prepare: { days: number; decision: Decision }[] = [];
+  const prepare: { days: number; title: string; decision: Decision }[] = [];
+  /** Reasons to plan the week again because its sessions no longer fit a plan made now. */
+  const drift: string[] = [];
+  /** What the week holds in each course whose plan needs nothing, said once the plan is decided. */
+  const planNotes: string[] = [];
 
   for (const c of input.courses) {
+    const wantedBefore = wantsPlan.length;
     for (const a of c.ungoaled) {
       const days = daysBetweenDates(today, a.date);
       if (days < 0 || days > GOAL_HORIZON) continue;
@@ -167,6 +184,7 @@ export function decide(input: PolicyInput): Decision[] {
       if (days < 0 || days > PREPARE_WITHIN || !weak) continue;
       prepare.push({
         days,
+        title: a.title,
         decision: {
           tool: 'prepare_questions',
           courseId: c.courseId,
@@ -205,10 +223,19 @@ export function decide(input: PolicyInput): Decision[] {
           notify: true,
           remindOn: today,
         });
+      } else if (days !== null && g.date) {
+        const next = COUNTDOWN.find(n => n < days);
+        if (next)
+          notes.push(
+            `The next reminder for ${g.title} is on ${dayName(addDays(g.date, -next))}, ${next === 1 ? 'the day before it' : `${next} days before it`}.`,
+          );
       }
+      if ((days === null || days <= PREPARE_WITHIN) && !weak)
+        notes.push(`Every topic in ${c.name} is secure with nothing due, so no new questions were needed.`);
       if ((days === null || days <= PREPARE_WITHIN) && weak)
         prepare.push({
           days: days ?? PREPARE_WITHIN + 1,
+          title: g.title,
           decision: {
             tool: 'prepare_questions',
             courseId: c.courseId,
@@ -245,6 +272,24 @@ export function decide(input: PolicyInput): Decision[] {
 
     if (c.missed.length)
       wantsPlan.push(`${plural(c.missed.length, 'planned session')} in ${c.name} passed without being done`);
+
+    // The week's sessions against a plan made now. The week is planned again when a plan made now
+    // would give the next assessment clearly more of them, as when it was planned before its date.
+    const f = input.fit?.focus.find(x => x.courseId === c.courseId);
+    if (f && f.proposed - f.planned >= REPLAN_GAP)
+      drift.push(
+        f.left
+          ? `${f.planned ? `only ${f.planned}` : 'none'} of the ${plural(f.left, 'session')} still to come ${thisWeek} in ${c.name} ${f.planned === 1 ? 'prepares' : 'prepare'} for ${f.title}, which is ${inDays(daysBetweenDates(today, f.date))}`
+          : `nothing is left planned ${thisWeek} in ${c.name}, and ${f.title} is ${inDays(daysBetweenDates(today, f.date))}`,
+      );
+    else if (wantsPlan.length === wantedBefore && f?.left)
+      planNotes.push(
+        `${f.planned} of the ${plural(f.left, 'session')} still to come ${thisWeek} in ${c.name} ${f.planned === 1 ? 'prepares' : 'prepare'} for ${f.title}, as a plan made now would, so the week was left as it is.`,
+      );
+    else if (wantsPlan.length === wantedBefore && c.plannedThisWeek)
+      planNotes.push(
+        `${plural(c.plannedThisWeek, 'session')} ${c.plannedThisWeek === 1 ? 'is' : 'are'} planned ${thisWeek} in ${c.name}, so the week was left as it is.`,
+      );
 
     // Language support: an unaided check a few days after, and a glossary once it keeps happening.
     for (const s of c.languageSupported) {
@@ -289,17 +334,28 @@ export function decide(input: PolicyInput): Decision[] {
   }
 
   // The week is planned before questions are written, since writing them takes the longest.
-  wantsPlan = [...new Set(wantsPlan)];
-  if (wantsPlan.length && planFor) {
-    if (input.hasAvailability)
+  if (input.fit?.stale.length)
+    drift.push(
+      `the week still holds ${joinWords(input.fit.stale.map(t => `"${t}"`))}, which a plan made now would not include`,
+    );
+  wantsPlan = [...new Set([...wantsPlan, ...drift])];
+  if (wantsPlan.length && (planFor || drift.length)) {
+    if (input.hasAvailability) {
+      // Planned once a day. A week that stopped fitting is planned again, once more that day.
+      const planKey = `plan:${input.weekStart}:${today}`;
+      const key = drift.length && input.done.has(planKey) ? `replan:${input.weekStart}:${today}` : planKey;
+      if (input.done.has(key))
+        notes.push(`Rawi already planned ${thisWeek === 'next week' ? 'next week' : 'the week'} today.`, ...planNotes);
       add({
         tool: 'plan_week',
         courseId: null,
-        key: `plan:${input.weekStart}:${today}`,
+        key,
         reason: `${capital(joinWords(wantsPlan))}, so Rawi planned ${thisWeek === 'next week' ? 'next week' : 'the week'}.`,
         input: { weekStart: input.weekStart },
       });
-    else
+    } else {
+      if (input.done.has(`availability:${input.weekStart}`))
+        notes.push('No study times are set, so the week cannot be planned. Rawi asked for them earlier this week.');
       add({
         tool: 'send_reminder',
         courseId: null,
@@ -309,10 +365,14 @@ export function decide(input: PolicyInput): Decision[] {
         notify: true,
         remindOn: today,
       });
-  }
+    }
+  } else notes.push(...planNotes);
 
   // The nearest assessment's questions are written first.
-  for (const p of prepare.sort((a, b) => a.days - b.days)) add(p.decision);
+  for (const p of prepare.sort((a, b) => a.days - b.days)) {
+    if (input.done.has(p.decision.key)) notes.push(`Rawi already wrote questions for ${p.title} today.`);
+    add(p.decision);
+  }
   return out;
 }
 

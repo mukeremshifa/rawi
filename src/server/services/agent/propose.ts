@@ -22,7 +22,7 @@ import type { AssessmentType } from '../../../shared/domain/types';
  * `ACT_ORDER`. The essay plan (`plan_essay`) went in this way.
  */
 
-export const PROPOSE_PROMPT_VERSION = 'agent-propose-v3';
+export const PROPOSE_PROMPT_VERSION = 'agent-propose-v4';
 
 /** Where an essay's preparation stands. The question is the student's own text. */
 export interface EssayState {
@@ -32,8 +32,8 @@ export interface EssayState {
   drafts: number;
   open: boolean;
   latest: { words: number; on: string } | null;
-  /** The newest self-check: its day, whether it rates the latest draft, and the criteria below Yes. */
-  check: { on: string; latestDraft: boolean; notYet: string[]; partly: string[] } | null;
+  /** The newest self-check: when it was saved, its day, whether it rates the latest draft, and the criteria below Yes. */
+  check: { at: string; on: string; latestDraft: boolean; notYet: string[]; partly: string[] } | null;
   /** Paragraphs the tutor gave feedback on, across the drafts. */
   feedback: number;
 }
@@ -470,7 +470,7 @@ const PROPOSALS: Tool<ProposeInput>[] = [
   tool({
     name: 'plan_essay',
     description:
-      "Plan an essay's preparation in the student's study times before it is due: an outline from the readings, then a timed write, then a rubric self-check. Steps already done or still planned are left as they are, so this also replans steps that were missed. Once the latest self-check rates a criterion Not yet, it plans another timed write and self-check to work on it. Once an essay a week.",
+      "Plan an essay's preparation in the student's study times before it is due: an outline from the readings, then a timed write, then a rubric self-check. Steps already done or still planned are left as they are, so this also replans steps that were missed. Once the latest self-check rates a criterion Not yet, it plans another timed write and self-check to work on it. Once for each such self-check, and otherwise once an essay a week.",
     input: z.object({ assessment: z.string().describe('An essay assessment reference, such as a1'), reason }),
     run: async ({ assessment, reason }, use: ToolUse<ProposeInput>) => {
       const s = use.input.situation;
@@ -482,12 +482,16 @@ const PROPOSALS: Tool<ProposeInput>[] = [
         throw new ToolError('That essay is due today, so there is no time left to plan.');
       if (s.plan.some(p => p.tool === 'plan_essay' && p.input.assessmentId === a.id))
         throw new ToolError('The rules plan already plans this essay, so it will run. Propose something else.');
+      // A self-check of the latest draft with a Not yet gets its own round, so a second one in the
+      // same week is answered that week rather than the next.
+      const check = s.courses.flatMap(c => c.assessments).find(x => x.id === a.id)?.essay?.check;
+      const round = check?.latestDraft && check.notYet.length ? `check:${check.at}` : s.weekStart;
       return accept(
         use,
         {
           tool: 'plan_essay',
           courseId: a.courseId,
-          key: `essay:${a.id}:${s.weekStart}`,
+          key: `essay:${a.id}:${round}`,
           input: { assessmentId: a.id, title: a.title, date: a.date },
         },
         reason,

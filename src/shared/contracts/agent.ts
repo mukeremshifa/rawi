@@ -101,6 +101,11 @@ export interface AgentObservation {
    * ask the model, because nothing was coming up or nothing had changed since it last looked.
    */
   model?: { proposed: number; accepted: number; costMicros: number; fallback: boolean; fingerprint: string };
+  /**
+   * What the run looked at and found no need to act on, in plain sentences, such as a week whose
+   * plan still fits the next assessment. Absent on runs from before it was kept.
+   */
+  notes?: string[];
 }
 
 export interface AgentAction {

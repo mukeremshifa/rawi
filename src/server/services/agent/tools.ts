@@ -50,19 +50,22 @@ const tools: Record<Decision['tool'], Tool> = {
   async plan_week(_env, db, workspaceId, _ids, d) {
     const { weekStart } = d.input as { weekStart: string };
     const proposal = await propose(db, workspaceId, { operationId: crypto.randomUUID(), weekStart });
-    if (!proposal.proposal.sessions.length)
+    // Applied even when it adds nothing, since it may take out sessions a plan made now would not have.
+    const { removed } = await applyProposal(db, workspaceId, proposal.id, crypto.randomUUID());
+    const p = proposal.proposal;
+    if (!p.sessions.length && !removed)
       return skipped(
-        !proposal.proposal.minutesAvailable
+        !p.minutesAvailable
           ? 'No free study time is left in the week, so nothing new was planned.'
-          : proposal.proposal.unscheduled.length &&
-              proposal.proposal.unscheduled.every(u => u.reason === NO_CONTENT_REASON)
+          : p.unscheduled.length && p.unscheduled.every(u => u.reason === NO_CONTENT_REASON)
             ? 'The topics have nothing to read yet, so there was nothing to plan. Add a reading to the course.'
             : 'Every free study time in the week is already planned, so nothing changed.',
       );
-    await applyProposal(db, workspaceId, proposal.id, crypto.randomUUID());
-    const p = proposal.proposal;
+    const replaced = removed ? `, in place of ${plural(removed, 'session')} planned before` : '';
+    if (!p.sessions.length)
+      return done(`Took ${plural(removed, 'session')} out of the week that a plan made now would not include.`);
     return done(
-      `Planned ${plural(p.sessions.length, 'session')} for the week of ${dayName(weekStart)}, ${p.minutesPlanned} of ${p.minutesAvailable} free minutes.`,
+      `Planned ${plural(p.sessions.length, 'session')} for the week of ${dayName(weekStart)}, ${p.minutesPlanned} of ${p.minutesAvailable} free minutes${replaced}.`,
     );
   },
   async prepare_questions(env, db, workspaceId, ids, d) {
