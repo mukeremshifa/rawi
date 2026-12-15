@@ -77,17 +77,16 @@ export function terms(text: string, language: Language) {
   return [...new Set(words.filter(w => language !== 'en' || !STOP.has(w)))].slice(0, 24);
 }
 
-/** Capitalised words after the first, such as "Tordesillas" or "Okonkwo". Scripts without case have none. */
+/**
+ * Capitalised words inside a sentence, such as "Tordesillas" or "Okonkwo". The first word of each
+ * sentence is capitalised anyway, so "What" after a full stop is not a name. Scripts without case
+ * have none.
+ */
 function names(text: string, language: Language) {
   if (language !== 'en') return [];
-  const words = text.match(/\p{L}[\p{L}'’]*/gu) ?? [];
+  const words = text.split(/(?<=[.!?])\s+/).flatMap(sentence => (sentence.match(/\p{L}[\p{L}'’]*/gu) ?? []).slice(1));
   return [
-    ...new Set(
-      words
-        .slice(1)
-        .filter(w => /^\p{Lu}\p{Ll}/u.test(w))
-        .map(w => w.replace(/['’]s$/, '').toLowerCase()),
-    ),
+    ...new Set(words.filter(w => /^\p{Lu}\p{Ll}/u.test(w)).map(w => w.replace(/['’]s$/, '').toLowerCase())),
   ].filter(w => w.length >= 3);
 }
 
@@ -310,6 +309,26 @@ export async function retrieve(env: BackendBindings, ctx: CallContext, opts: Ret
       .orderBy(sql`${rank} desc`)
       .limit(limit);
   const scopeIds = opts.scope?.sectionIds.size ? [...opts.scope.sectionIds] : null;
+  // A problem the student sets with numbers of their own, such as heights with a mean of 170, is
+  // judged on the course's own terms: the headings and key terms of its readings. Its numbers and
+  // its setup appear in none, and a word the readings only use in passing, such as hours, is no term.
+  const setup = own.filter(w => !/^\d+$/.test(w));
+  const problem = (opts.query.match(/\d+(?:\.\d+)?/g) ?? []).length >= 2 && setup.length > 0;
+  const vocabulary = problem
+    ? db
+        .select({ heading: sections.heading, keyTerms: sections.keyTerms })
+        .from(sections)
+        .innerJoin(materials, eq(materials.currentVersionId, sections.versionId))
+        .where(
+          and(
+            eq(sections.workspaceId, workspaceId),
+            eq(sections.courseId, opts.courseId),
+            sql`not ${materials.archived}`,
+            sql`${materials.kind} <> 'syllabus'`,
+          ),
+        )
+        .limit(400)
+    : null;
   const embedText = [opts.context?.slice(-600) ?? '', opts.query].join('\n').trim();
 
   // Everything independent runs together: the focus, the text searches and the materials that
@@ -323,6 +342,7 @@ export async function retrieve(env: BackendBindings, ctx: CallContext, opts: Ret
         inCourse: textSearch(eq(knowledgeChunks.courseId, opts.courseId), 8),
       }),
       ...(q && scopeIds && { inScope: textSearch(inArray(knowledgeChunks.sectionId, scopeIds), 8) }),
+      ...(vocabulary && { vocabulary }),
       pending: db
         .select({ title: materials.title })
         .from(materials)
@@ -348,7 +368,14 @@ export async function retrieve(env: BackendBindings, ctx: CallContext, opts: Ret
   ];
   // Search by meaning only when the best text matches leave the question's terms uncovered.
   // A query embedding costs little but takes one to five seconds, all before the first token.
-  const judged = own;
+  // With none of the course's terms in it, the problem is judged on every word, so an unrelated
+  // sum still finds nothing.
+  const courseTerms = (found.vocabulary ?? [])
+    .map(r => `${r.heading} ${r.keyTerms.join(' ')}`)
+    .join(' ')
+    .toLowerCase();
+  const termed = setup.filter(w => mentions(courseTerms, w));
+  const judged = termed.length ? termed : own;
   const topText = textRows
     .slice(0, 4)
     .map(r => `${r.heading}\n${r.text}`)

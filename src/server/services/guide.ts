@@ -206,13 +206,21 @@ export function opening({ list, uncovered }: Ranking, focus: string) {
   const due = list.filter(r => r.due).length,
     shaky = list.filter(r => r.state.mastery.level === 'shaky');
   const fresh = list.filter(r => r.state.mastery.level === 'not-checked');
+  // A section named like the topic, as a one-section topic often is, is not named twice, and
+  // "Then" follows only a review that comes first.
+  const same = (heading: string) => heading.trim().toLowerCase() === focus.trim().toLowerCase();
+  const we = due ? 'Then we' : 'We';
   return [
     `Today we will work on ${focus}.`,
     due ? `${due === 1 ? 'One part is' : `${due} parts are`} due for review, so we start with a question.` : '',
     shaky.length
-      ? `Then we look at "${shaky[0]!.heading}", which you have missed lately.`
+      ? same(shaky[0]!.heading)
+        ? `You have missed questions on it lately, so we go over it${due ? ' next' : ' first'}.`
+        : `${we} look at "${shaky[0]!.heading}", which you have missed lately.`
       : fresh.length
-        ? `Then we start on "${fresh[0]!.heading}", which you have not been checked on yet.`
+        ? same(fresh[0]!.heading)
+          ? 'You have not been checked on it yet, so we start from the beginning.'
+          : `${we} start on "${fresh[0]!.heading}", which you have not been checked on yet.`
         : '',
     'Take each step with the button below the conversation, or ask me anything at any point.',
   ]
