@@ -1,3 +1,4 @@
+import { capital } from './build';
 import type { NumericTemplate } from './types';
 
 /**
@@ -132,10 +133,28 @@ const pick = (p: NumericTemplate['params'][number], random: () => number) => {
   const steps = Math.max(0, Math.floor((p.max - p.min) / p.step));
   return round(p.min + Math.floor(random() * (steps + 1)) * p.step, 6);
 };
+const show = (n: number) => n.toLocaleString('en-GB', { maximumFractionDigits: 4 });
+
+/** A parameter as {name}, or a worked value as {=expression}, such as {=price * quantity}. */
+const SLOT = /\{(=)?\s*([^{}]+?)\s*\}/g;
+/**
+ * Text with each slot filled from the values: a parameter as given, a worked value computed and
+ * rounded to the answer's decimal places, or two more for a step on the way to it.
+ */
+function fill(text: string, values: Record<string, number>, decimals: number) {
+  return text.replace(SLOT, (_m, worked: string | undefined, body: string) => {
+    if (!worked) return body in values ? show(values[body]!) : `{${body}}`;
+    return show(round(evaluate(body, values), Math.min(6, decimals + 2)));
+  });
+}
+/** Whether a text gives the answer as it is marked, not a value that only rounds to it. */
+const states = (text: string, answer: number) =>
+  (text.match(/-?\d[\d,]*(?:\.\d+)?/g) ?? []).some(m => Math.abs(Number(m.replace(/,/g, '')) - answer) <= 1e-9);
 
 /**
  * A template is usable when every parameter has a sane range, the expression names only its
- * parameters and a few functions, and sample values give finite answers.
+ * parameters and a few functions, sample values give finite answers, every slot in the
+ * explanation fills, and the stem asks for one number.
  */
 export function checkTemplate(t: NumericTemplate): string[] {
   const out: string[] = [];
@@ -144,32 +163,72 @@ export function checkTemplate(t: NumericTemplate): string[] {
   if (t.params.some(p => !(p.step > 0) || !(p.max >= p.min) || (p.max - p.min) / p.step > 10_000)) out.push('ranges');
   if (names.some(n => !t.stem.includes(`{${n}}`))) out.push('stem_params');
   if (!Number.isInteger(t.decimals) || t.decimals < 0 || t.decimals > 4) out.push('decimals');
+  if (asksForTwo(t.stem)) out.push('two_answers');
+  // A variant whose values divide by zero is drawn again, so an odd one is fine, but most must work.
   try {
-    for (let k = 0; k < 5; k++) {
+    let finite = 0;
+    for (let k = 0; k < 8; k++) {
       const values = Object.fromEntries(t.params.map(p => [p.name, pick(p, Math.random)]));
-      if (!Number.isFinite(evaluate(t.expression, values))) {
-        out.push('not_finite');
-        break;
-      }
+      if (Number.isFinite(evaluate(t.expression, values))) finite++;
     }
+    if (finite < 6) out.push('not_finite');
   } catch {
     out.push('expression');
+  }
+  try {
+    const values = Object.fromEntries(t.params.map(p => [p.name, p.min]));
+    if (/\{[^{}]*\}/.test(fill(t.explanation, values, t.decimals))) out.push('explanation_params');
+  } catch {
+    out.push('explanation_expression');
   }
   return out;
 }
 
-/** A fresh variant: values for the parameters, the question with them filled in, and the answer. */
+/**
+ * A question that asks for two values, such as "the equilibrium price and quantity", while a
+ * numeric answer holds one. Read from its last question: "What are" asks for more than one, and so
+ * does a pair of measures joined by "and".
+ */
+export function asksForTwo(stem: string) {
+  const asked =
+    stem
+      .split(/(?<=[.!?])\s+/)
+      .filter(s => s.trim().endsWith('?'))
+      .at(-1) ?? stem;
+  const MEASURE =
+    '(?:price|quantity|value|amount|number|rate|cost|level|output|revenue|profit|total|mean|median|change|elasticity|ratio|percentage|share|surplus|shortage|income|wage|tax|probability)s?';
+  return (
+    /\bwhat are\b/i.test(asked) ||
+    new RegExp(`\\b${MEASURE}\\s+and\\s+(?:the\\s+)?(?:\\w+\\s+)?${MEASURE}\\b`, 'i').test(asked)
+  );
+}
+
+/**
+ * A fresh variant: values for the parameters, the question and its explanation with them filled
+ * in, and the answer. The explanation ends with the answer when it does not already give it.
+ */
 export function variant(t: NumericTemplate, random: () => number = Math.random) {
   for (let attempt = 0; attempt < 12; attempt++) {
     const values = Object.fromEntries(t.params.map(p => [p.name, pick(p, random)]));
-    const answer = round(evaluate(t.expression, values), t.decimals);
+    let explanation: string;
+    let answer: number;
+    try {
+      answer = round(evaluate(t.expression, values), t.decimals);
+      explanation = capital(fill(t.explanation, values, t.decimals).trim());
+    } catch {
+      continue;
+    }
     if (!Number.isFinite(answer)) continue;
     const stem = t.stem.replace(/\{(\w+)\}/g, (_m, name: string) =>
       name in values ? values[name]!.toLocaleString('en-GB') : `{${name}}`,
     );
     // Half of the last decimal place, so a correctly rounded answer always counts.
     const tolerance = Math.max(0.5 * 10 ** -t.decimals, Math.abs(answer) * 1e-9);
-    return { stem, values, answer, tolerance };
+    const given = `${answer.toLocaleString('en-GB')}${t.unit ? ` ${t.unit}` : ''}`;
+    if (explanation && !/[.!?]$/.test(explanation)) explanation += '.';
+    const last = explanation.split(/(?<=[.!?])\s+/).at(-1) ?? '';
+    if (!states(last, answer)) explanation = `${explanation} The answer is ${given}.`.trim();
+    return { stem, values, answer, tolerance, explanation };
   }
   return null;
 }

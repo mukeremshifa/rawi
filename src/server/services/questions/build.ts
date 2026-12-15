@@ -56,9 +56,22 @@ const clip = (text: string, chars: number) =>
   text.length <= chars
     ? text
     : `${text.slice(0, text.lastIndexOf(' ', chars) > chars / 2 ? text.lastIndexOf(' ', chars) : chars).trim()}…`;
+/** A text as a sentence: one closing stop, also after a closing quote or bracket, as in `price."`. */
 const sentence = (text: string) => {
   const t = text.trim().replace(/\s+/g, ' ');
-  return /[.!?]$/.test(t) ? t : `${t}.`;
+  return /[.!?]["'”’)\]]*$/.test(t) ? t : `${t}.`;
+};
+/**
+ * Raises the first letter, for a text that opens a sentence or stands alone as an option. A word
+ * cased on purpose, such as "pH" or "iPhone", and a lone letter other than "a", such as a
+ * variable, are left as written.
+ */
+export const capital = (text: string) => {
+  const t = text.trimStart();
+  const first = /^\S+/.exec(t)?.[0] ?? '';
+  const word = first.replace(/[^\p{L}\p{N}'’-]/gu, '');
+  if (!/^\p{Ll}/u.test(word) || /\p{Lu}/u.test(word) || (word.length === 1 && word !== 'a')) return t;
+  return t.charAt(0).toUpperCase() + t.slice(1);
 };
 const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const OPENERS = new Set(
@@ -87,15 +100,96 @@ const lower = (text: string, context = text) => {
  */
 const definitionParts = (f: Fact) => {
   const m = new RegExp(
-    `^(?:(?:the|a|an)\\s+)?${escape(f.subject)}\\s*(?:\\([^)]*\\)\\s*)?(is defined as|refers to|is|are|means|describes)\\s+`,
+    `^(?:(the|a|an)\\s+)?${escape(f.subject)}\\s*(?:\\([^)]*\\)\\s*)?(is defined as|refers to|is|are|means|describes)\\s+`,
     'i',
   ).exec(f.text.trim());
   const rest = m ? f.text.trim().slice(m[0].length) : f.text.trim();
   if (rest.length < 12 || ` ${normal(rest)} `.includes(` ${normal(f.subject)} `)) return null;
-  return { verb: m?.[1]?.toLowerCase() ?? null, rest };
+  return { article: m?.[1]?.toLowerCase() ?? null, verb: m?.[2]?.toLowerCase() ?? null, rest };
 };
 /** What a definition says without its term: "The standard error is the spread of…" gives "the spread of…". */
 const meaning = (f: Fact) => definitionParts(f)?.rest ?? null;
+
+/**
+ * A term as it reads inside a sentence. Facts keep the case of the sentence they came from, so
+ * "Total revenue" opening one sentence and "equilibrium" inside another would otherwise sit side
+ * by side. The case is lowered unless the term is a name or an acronym, judged against the
+ * material's own sentences.
+ */
+const termOf = (f: Fact, context: string) => lower(f.subject.trim(), context);
+/** A term opening a sentence, or standing alone as an option or one side of a pair. */
+const Term = (f: Fact, context: string) => capital(termOf(f, context));
+/** The facts' sentences, ended so a term opening one never reads as capitalised mid-sentence. */
+const contextOf = (facts: Fact[]) => facts.map(f => sentence(f.text)).join(' ');
+/** Words that open a noun phrase, so a definition that starts with one reads after "means". */
+const PHRASE = /^(?:the|a|an|any|each|every|one|two|how|what|whether|when|where)\b/i;
+/**
+ * A definition as one sentence that names its term: "Total revenue is the price times the
+ * quantity sold." A definition the material gives without its term, such as "The amount sellers
+ * are willing and able to sell at a given price", reads "Quantity supplied means the amount…".
+ */
+function defines(f: Fact, context: string) {
+  const parts = definitionParts(f);
+  if (!parts) return capital(sentence(f.text));
+  const rest = lower(sentence(parts.rest), f.text);
+  if (parts.verb)
+    return `${parts.article ? capital(`${parts.article} ${termOf(f, context)}`) : Term(f, context)} ${parts.verb} ${rest}`;
+  return PHRASE.test(parts.rest) ? `${Term(f, context)} means ${rest}` : `${Term(f, context)}: ${rest}`;
+}
+
+/** A unit as written after a number. A pure number, such as an elasticity, has none. */
+function unitOf(f: Fact) {
+  const unit = (f.unit ?? '').replace(/\([^)]*\)/g, '').trim();
+  return /^(?:dimensionless|unitless|none|n\/?a|ratio|number|index|coefficient|elasticity|value|score)?$/i.test(unit)
+    ? ''
+    : unit;
+}
+/** A number with its unit, such as "240 pounds" or "25%", or the number alone. */
+const withUnit = (shown: string, unit: string) => (!unit ? shown : unit === '%' ? `${shown}%` : `${shown} ${unit}`);
+/**
+ * Where a number fact's text states its value, as the material writes it. A number inside an
+ * equation, such as the 20 in "Qs = 20 + 2P", is not the value stated, and neither is one followed
+ * by another unit, such as the 2 in "2 pounds" for an elasticity.
+ */
+function writtenValue(f: Fact) {
+  if (f.value === null) return null;
+  const unit = unitOf(f);
+  const stem = (w: string) => normal(w).split(' ')[0]?.replace(/s$/, '') ?? '';
+  for (const m of f.text.matchAll(/-?\d[\d,]*(?:\.\d+)?/g)) {
+    if (Number(m[0].replace(/,/g, '')) !== f.value) continue;
+    const before = f.text.slice(0, m.index).trimEnd();
+    const after = f.text.slice(m.index! + m[0].length).trimStart();
+    if (/[=+×*/÷^<>]$/.test(before) || /^[=+×*/÷^<>]/.test(after)) continue;
+    const money = /[£$€¥]$/.test(before);
+    // For a pure number, a plural word after it, such as "pounds" or "loaves", is another unit.
+    const next = /^\p{L}+/u.exec(after)?.[0] ?? '';
+    const counted = /s$/i.test(next) && !/^(?:is|was|has|as|this|its|thus|across|plus|minus)$/i.test(next);
+    if (
+      unit === '%'
+        ? !/^(?:%|per ?cent)/i.test(after)
+        : unit
+          ? !money && stem(after) !== stem(unit)
+          : money || /^%/.test(after) || counted
+    )
+      continue;
+    return m;
+  }
+  return null;
+}
+/**
+ * A number fact as a sentence that gives the value. A text that states it is used as written. A
+ * text that only describes the quantity, such as "The estimated short-run price elasticity of
+ * demand for petrol, classed as inelastic", is finished with the value.
+ */
+function statesNumber(f: Fact, shown: string, context: string) {
+  if (writtenValue(f)) return capital(sentence(f.text));
+  const body = f.text.trim().replace(/[.!?]+$/, '');
+  if (/^(?:the|a|an|this|its|their)\s/i.test(body) && !/\b(?:is|are|was|were|has|have|had)\b/i.test(body))
+    return `${capital(body)}${body.includes(',') ? ',' : ''} is ${shown}.`;
+  const phrase = lower(f.subject.trim().replace(/[.?!]+$/, ''), context);
+  const article = DETERMINERS.has(phrase.split(/\s+/)[0]!.toLowerCase()) ? '' : 'the ';
+  return `${capital(`${article}${phrase}`)} is ${shown}. ${capital(sentence(f.text))}`;
+}
 /** A sentence, unless it was clipped short. */
 const ending = (text: string) => (text.endsWith('…') ? text : sentence(text));
 /** A phrase as the end of a question: no closing full stop, and a question mark. */
@@ -173,7 +267,8 @@ function placeKey<T>(key: T, others: T[], seed: string) {
   return { options: [...others.slice(0, at), key, ...others.slice(at)], index: at };
 }
 
-export function flashcards(facts: Fact[]): Built[] {
+export function flashcards(facts: Fact[], siblings: Fact[] = []): Built[] {
+  const prose = contextOf([...facts, ...siblings]);
   return facts
     .filter(f => f.confidence >= SURE && (f.kind === 'definition' || f.kind === 'formula'))
     .map(f => ({
@@ -183,10 +278,10 @@ export function flashcards(facts: Fact[]): Built[] {
       blockIds: f.blockIds,
       prompt:
         f.kind === 'definition'
-          ? `What is meant by ${f.subject}?`
+          ? `What is meant by ${termOf(f, prose)}?`
           : `What is the formula for ${lower(f.subject, f.text)}?`,
-      answer: f.kind === 'definition' ? sentence(f.text) : `$${f.text}$`,
-      explanation: f.kind === 'definition' ? `${f.subject}: ${sentence(f.text)}` : `${f.subject}: $${f.text}$`,
+      answer: f.kind === 'definition' ? capital(sentence(f.text)) : `$${f.text}$`,
+      explanation: f.kind === 'definition' ? defines(f, prose) : `${Term(f, prose)}: $${f.text}$`,
     }));
 }
 
@@ -204,6 +299,7 @@ export function clozes(facts: Fact[], keyTerms: string[], siblings: Fact[] = [],
   const out: Built[] = [];
   const sure = facts.filter(f => f.confidence >= SURE);
   const material = [...sure, ...siblings.filter(g => g.confidence >= SURE)];
+  const prose = contextOf([...facts, ...siblings]);
   const where = heading.trim() ? `It comes from the section "${heading.trim()}".` : undefined;
   // The summary's opening sentence, for when the material gives nothing else beside a fact. It is
   // left out when it says much the same as the fact.
@@ -223,26 +319,26 @@ export function clozes(facts: Fact[], keyTerms: string[], siblings: Fact[] = [],
     );
   for (const f of sure) {
     if (f.kind === 'definition') {
-      const rest = meaning(f);
-      if (!rest) continue;
+      const parts = definitionParts(f);
+      if (!parts) continue;
       const also = beside(f, g => g.kind !== 'definition' && mentions(g.text, f.subject));
+      // The blank takes the definition's own verb, or "means" when the material gives the meaning
+      // alone, so the stem reads as a sentence: "___ is the price times the quantity sold."
+      const verb = parts.verb ?? (PHRASE.test(parts.rest) ? 'means' : null);
+      const article = parts.verb ? parts.article : null;
       out.push({
         format: 'cloze',
         difficulty: 'recall',
         factIds: [f.id],
         blockIds: f.blockIds,
         prompt: 'Fill in the term.',
-        template: `___: ${lower(sentence(rest), f.text)}`,
-        blanks: [[f.subject]],
-        explanation: [`${f.subject}: ${lower(sentence(rest), f.text)}`, also ? sentence(also.text) : context(f)]
-          .filter(Boolean)
-          .join(' '),
+        template: `${article ? `${capital(article)} ___` : '___'}${verb ? ` ${verb} ` : ': '}${lower(sentence(parts.rest), f.text)}`,
+        blanks: [distinctAnswers([article ? termOf(f, prose) : Term(f, prose), f.subject])],
+        explanation: [defines(f, prose), also ? capital(sentence(also.text)) : context(f)].filter(Boolean).join(' '),
         hint: where,
       });
     } else if (f.kind === 'number' && f.value !== null) {
-      const written = [...f.text.matchAll(/-?\d[\d,]*(?:\.\d+)?/g)].find(
-        m => Number(m[0].replace(/,/g, '')) === f.value,
-      );
+      const written = writtenValue(f);
       if (!written) continue;
       // Beside a number goes another figure on the same measure, so the explanation gives a comparison.
       const unit = normal(f.unit ?? '');
@@ -259,8 +355,10 @@ export function clozes(facts: Fact[], keyTerms: string[], siblings: Fact[] = [],
         template: sentence(f.text.slice(0, written.index) + '___' + f.text.slice(written.index! + written[0].length)),
         blanks: [distinctAnswers([written[0], String(f.value)])],
         explanation: [
-          sentence(f.text),
-          also ? `The section also gives: ${lower(sentence(also.text), also.text)}` : context(f),
+          capital(sentence(f.text)),
+          also
+            ? `The section also gives: ${lower(statesNumber(also, withUnit(formatNumber(also.value!, also.value!), unitOf(also)), prose), also.text)}`
+            : context(f),
         ]
           .filter(Boolean)
           .join(' '),
@@ -291,7 +389,10 @@ export function clozes(facts: Fact[], keyTerms: string[], siblings: Fact[] = [],
         prompt: 'Fill in the missing term.',
         template: sentence(f.text.slice(0, at.index) + '___' + f.text.slice(at.index + at[0].length)),
         blanks: [distinctAnswers([at[0], term])],
-        explanation: [sentence(f.text), defined ? sentence(defined.text) : also ? sentence(also.text) : context(f)]
+        explanation: [
+          capital(sentence(f.text)),
+          defined ? defines(defined, prose) : also ? capital(sentence(also.text)) : context(f),
+        ]
           .filter(Boolean)
           .join(' '),
         hint: parts
@@ -316,12 +417,13 @@ export function matchings(own: Fact[], nearby: Fact[]): Built[] {
     }
   }
   const out: Built[] = [];
+  const prose = contextOf([...own, ...nearby]);
   // Each group holds at least one of this section's own terms.
   for (let start = 0; start < unique.length; start += 5) {
     let group = unique.slice(start, start + 5);
     if (group.length < 3) group = unique.slice(Math.max(0, unique.length - 3));
     if (group.length < 3 || !group.some(f => own.includes(f))) break;
-    const rights = group.map(f => clip(meaning(f)!, 140));
+    const rights = group.map(f => capital(clip(meaning(f)!, 140)));
     if (new Set(rights.map(normal)).size !== rights.length) continue;
     out.push({
       format: 'matching',
@@ -329,8 +431,9 @@ export function matchings(own: Fact[], nearby: Fact[]): Built[] {
       factIds: group.map(f => f.id),
       blockIds: [...new Set(group.flatMap(f => f.blockIds))],
       prompt: 'Match each term to its meaning.',
-      pairs: group.map((f, i) => ({ left: f.subject, right: rights[i]! })),
-      explanation: group.map(f => `${f.subject}: ${sentence(f.text)}`).join(' '),
+      pairs: group.map((f, i) => ({ left: Term(f, prose), right: rights[i]! })),
+      // One definition a line, each naming its term once.
+      explanation: group.map(f => `- ${defines(f, prose)}`).join('\n'),
     });
     if (start + 5 >= unique.length) break;
   }
@@ -417,6 +520,7 @@ function numberStem(f: Fact) {
  */
 export function choices(own: Fact[], siblings: Fact[]): Built[] {
   const out: Built[] = [];
+  const prose = contextOf([...own, ...siblings]);
   for (const f of own.filter(f => f.confidence >= SURE)) {
     if (f.kind === 'definition') {
       const rest = meaning(f);
@@ -437,9 +541,10 @@ export function choices(own: Fact[], siblings: Fact[]): Built[] {
         picked.push(s);
       }
       if (picked.length < 3) continue;
+      // Options are terms standing alone, so each opens with a capital, as written ones do.
       const { options, index } = placeKey(
-        f.subject,
-        picked.map(s => s.subject),
+        Term(f, prose),
+        picked.map(s => Term(s, prose)),
         f.id,
       );
       out.push({
@@ -450,8 +555,8 @@ export function choices(own: Fact[], siblings: Fact[]): Built[] {
         prompt: definitionStem(f),
         options,
         correctIndices: [index],
-        answer: f.subject,
-        explanation: `${f.subject}: ${lower(sentence(rest), f.text)}`,
+        answer: Term(f, prose),
+        explanation: defines(f, prose),
       });
     } else if (f.kind === 'number' && f.value !== null) {
       const same = siblings
@@ -465,7 +570,7 @@ export function choices(own: Fact[], siblings: Fact[]): Built[] {
         .map(s => s.value!);
       const values = [...new Set([...same, ...nearby(f.value)])].filter(v => v !== f.value).slice(0, 3);
       if (values.length < 3) continue;
-      const show = (v: number) => `${formatNumber(v, f.value!)}${f.unit ? ` ${f.unit}` : ''}`;
+      const show = (v: number) => withUnit(formatNumber(v, f.value!), unitOf(f));
       const { options, index } = placeKey(show(f.value), values.map(show), f.id);
       if (new Set(options).size !== options.length) continue;
       out.push({
@@ -477,7 +582,7 @@ export function choices(own: Fact[], siblings: Fact[]): Built[] {
         options,
         correctIndices: [index],
         answer: show(f.value),
-        explanation: sentence(f.text),
+        explanation: statesNumber(f, show(f.value), prose),
       });
     }
   }
@@ -493,12 +598,13 @@ export function buildAll(
   section: About = {},
 ): Built[] {
   const out: Built[] = [];
-  if (formats.includes('flashcard')) out.push(...flashcards(own));
+  if (formats.includes('flashcard')) out.push(...flashcards(own, siblings));
   if (formats.includes('cloze')) out.push(...clozes(own, keyTerms, siblings, section));
   if (formats.includes('matching')) out.push(...matchings(own, siblings));
   if (formats.includes('ordering')) out.push(...orderings(own));
   if (formats.includes('multiple-choice')) out.push(...choices(own, siblings));
-  return out;
+  // An explanation or hint opens a sentence, whatever case its fact was read in.
+  return out.map(b => ({ ...b, explanation: capital(b.explanation), ...(b.hint ? { hint: capital(b.hint) } : {}) }));
 }
 
 /** A blank's accepted answers, each kept once: the wording as written in the material goes first. */

@@ -15,8 +15,8 @@ import type { CourseSection } from '../knowledge/course';
 import { liveLinks } from '../outline/links';
 import { versionBlocks } from '../outline/sections';
 import { allot, spreadFormats } from './allot';
-import { buildAll, type Built, type Fact } from './build';
-import { checkTemplate, variant } from './numeric';
+import { buildAll, capital, type Built, type Fact } from './build';
+import { asksForTwo, checkTemplate, variant } from './numeric';
 import { blankTask, compareTask, numericTask, selfCheckTask, solveTask, stemTask, type SectionInput } from './tasks';
 import { detectLanguage } from '../knowledge/language';
 import { blankForm } from '../../../shared/domain/marking';
@@ -138,7 +138,7 @@ function question(
     difficulty: b.difficulty,
     marks: 1,
     prompt: b.prompt.trim(),
-    explanation: b.explanation.trim(),
+    explanation: capital(b.explanation.trim()),
     answer: b.answer,
     options: b.options,
     correctIndices: b.correctIndices,
@@ -156,7 +156,7 @@ function question(
   });
   return {
     ...content,
-    ...(b.hint?.trim() ? { hint: b.hint.trim() } : {}),
+    ...(b.hint?.trim() ? { hint: capital(b.hint.trim()) } : {}),
     id,
     courseId: '',
     origin,
@@ -211,7 +211,9 @@ export async function ensureBuilt(tx: Transaction, scope: Scope, list: SectionCo
       template: sql<string | null>`${bankItems.content}->>'template'`,
       explanation: sql<string>`${bankItems.content}->>'explanation'`,
       hint: sql<string | null>`${bankItems.content}->>'hint'`,
+      answer: sql<string | null>`${bankItems.content}->>'answer'`,
       options: sql<string[] | null>`${bankItems.content}->'options'`,
+      pairs: sql<{ left: string; right: string }[] | null>`${bankItems.content}->'pairs'`,
       hash: bankItems.contentHash,
     })
     .from(bankItems)
@@ -222,7 +224,8 @@ export async function ensureBuilt(tx: Transaction, scope: Scope, list: SectionCo
         eq(bankItems.origin, 'built'),
       ),
     );
-  // The options belong to a multiple choice's identity, so a changed set of options is a new item.
+  // The options belong to a multiple choice's identity, and the pairs to a matching's, so a changed
+  // set of either is a new item. Letter case is not part of it.
   const keyOf = (e: {
     materialId: string | null;
     key: string | null;
@@ -231,26 +234,35 @@ export async function ensureBuilt(tx: Transaction, scope: Scope, list: SectionCo
     prompt: string;
     template?: string | null;
     options?: string[] | null;
+    pairs?: { left: string; right: string }[] | null;
   }) =>
-    `${e.materialId}:${e.key}:${e.hash}:${e.format}:${promptKey(`${e.prompt} ${e.template ?? ''}`)}${e.format === 'multiple-choice' ? `:${(e.options ?? []).map(promptKey).join('|')}` : ''}`;
+    `${e.materialId}:${e.key}:${e.hash}:${e.format}:${promptKey(`${e.prompt} ${e.template ?? ''}`)}${e.format === 'multiple-choice' ? `:${(e.options ?? []).map(promptKey).join('|')}` : ''}${e.format === 'matching' ? `:${(e.pairs ?? []).map(p => promptKey(`${p.left} ${p.right}`)).join('|')}` : ''}`;
   const seen = new Set(existing.map(keyOf));
   const byKey = new Map(existing.map(e => [keyOf(e), e]));
   const rows: (typeof bankItems.$inferInsert)[] = [];
-  const recased: { id: string; patch: Pick<Built, 'prompt' | 'explanation' | 'template' | 'hint'> }[] = [];
+  const recased: {
+    id: string;
+    patch: Partial<Pick<Built, 'prompt' | 'explanation' | 'template' | 'hint' | 'answer' | 'options' | 'pairs'>>;
+  }[] = [];
   const built = new Set<string>();
   for (const ctx of list) {
     for (const b of buildAll(codeFormats, ctx.facts, ctx.siblings, ctx.keyTerms, ctx.section)) {
       const key = keyOf({ materialId: ctx.section.materialId, key: ctx.section.key, hash: ctx.hash, ...b });
       built.add(key);
-      // The same item worded in other letter case, such as "aNNs" before acronyms kept theirs, or
-      // with a fuller explanation or a new hint, is corrected in place so its results stay with it.
+      // The same item worded in other letter case, such as "aNNs" before acronyms kept theirs or
+      // "Total revenue" beside "equilibrium" before terms took one case, or with a fuller
+      // explanation or a new hint, is corrected in place so its results stay with it.
       const held = byKey.get(key);
+      const same = (a: unknown, c: unknown) => JSON.stringify(a ?? null) === JSON.stringify(c ?? null);
       if (
         held &&
         (held.prompt !== b.prompt.trim() ||
           (held.template ?? undefined) !== b.template?.trim() ||
           held.explanation !== b.explanation.trim() ||
-          (held.hint ?? undefined) !== (b.hint?.trim() || undefined))
+          (held.hint ?? undefined) !== (b.hint?.trim() || undefined) ||
+          (b.answer !== undefined && held.answer !== b.answer) ||
+          (b.options && !same(held.options, b.options)) ||
+          (b.pairs && !same(held.pairs, b.pairs)))
       )
         recased.push({
           id: held.id,
@@ -259,6 +271,9 @@ export async function ensureBuilt(tx: Transaction, scope: Scope, list: SectionCo
             explanation: b.explanation.trim(),
             ...(b.template ? { template: b.template } : {}),
             ...(b.hint?.trim() ? { hint: b.hint.trim() } : {}),
+            ...(b.answer !== undefined ? { answer: b.answer } : {}),
+            ...(b.options ? { options: b.options } : {}),
+            ...(b.pairs ? { pairs: b.pairs } : {}),
           },
         });
       if (seen.has(key)) continue;
@@ -414,17 +429,15 @@ async function candidates(db: SocketDb | Transaction, scope: Scope, list: Sectio
 /** A fresh variant of a numeric template, saved as its own item so its answer is fixed for this run. */
 function numericVariant(scope: Scope, ctx: SectionContext, template: Item) {
   const t = template.template!;
+  // A template saved before its stem was checked for asking two things at once is passed over.
+  if (asksForTwo(t.stem)) return null;
   const v = variant(t);
   if (!v) return null;
-  const base = template.content;
-  const explanation = t.explanation.replace(/\{(\w+)\}/g, (_m, n: string) =>
-    n in v.values ? String(v.values[n]) : `{${n}}`,
-  );
   const content: VersionedQuestion = {
-    ...base,
+    ...template.content,
     id: crypto.randomUUID(),
     prompt: v.stem,
-    explanation: `${explanation} The answer is ${v.answer.toLocaleString('en-GB')}${t.unit ? ` ${t.unit}` : ''}.`,
+    explanation: v.explanation,
     numeric: { value: v.answer, tolerance: v.tolerance, ...(t.unit ? { unit: t.unit } : {}) },
   };
   return row(scope, ctx, content, {
@@ -473,16 +486,36 @@ export async function draw(
   const kinds = Object.values(ACTIVITY_FORMATS)
     .map(k => k.filter(f => formats.includes(f)))
     .filter(k => k.length);
+  // Numbers to calculate with: a section that states some, or gives a formula.
+  const calculable = (c: SectionContext) => c.facts.some(x => x.kind === 'number' || x.kind === 'formula');
+  const slots = plan.map((p, n) => spreadFormats(kinds, p.count, n));
+  // A calculation slot that falls on a section with no numbers moves to one that has them, in
+  // exchange for one of its other slots, so a worked example is practised as a calculation.
+  plan.forEach((p, n) => {
+    for (let i = 0; i < slots[n]!.length; i++) {
+      if (slots[n]![i] !== 'numeric' || calculable(ctxs.get(p.section.id)!)) continue;
+      const to = plan
+        .map((_, m) => ({ m, numeric: slots[m]!.filter(f => f === 'numeric').length }))
+        .filter(({ m }) => calculable(ctxs.get(plan[m]!.section.id)!) && slots[m]!.some(f => f !== 'numeric'))
+        .sort((a, b) => a.numeric - b.numeric)[0];
+      if (!to) break;
+      const target = slots[to.m]!;
+      let j = target.length - 1;
+      while (target[j] === 'numeric') j--;
+      [slots[n]![i], target[j]] = [target[j]!, 'numeric'];
+    }
+  });
+  // Facts already asked about in this draw, so one set does not test the same few terms in every
+  // format while other facts go unasked.
+  const asked = new Set<string>();
   plan.forEach((p, n) => {
     const ctx = ctxs.get(p.section.id)!;
     // A model can write self-checks and multiple choice for any section, and numbers where the
     // section states some. Code formats need facts of their kind.
     const writable = (f: QuestionFormat) =>
-      f === 'self-check' ||
-      f === 'multiple-choice' ||
-      (f === 'numeric' && ctx.facts.some(x => x.kind === 'number' || x.kind === 'formula'));
-    const take = (format: QuestionFormat, unseen: boolean, anySection = false) => {
-      const hit = pool.find(
+      f === 'self-check' || f === 'multiple-choice' || (f === 'numeric' && calculable(ctx));
+    const find = (format: QuestionFormat, unseen: boolean, anySection: boolean, spread: boolean) =>
+      pool.find(
         c =>
           !used.has(c.item.id) &&
           c.item.format === format &&
@@ -490,41 +523,48 @@ export async function draw(
             ? c.item.state !== 'template'
             : c.item.sectionKey === ctx.section.key && c.item.materialId === ctx.section.materialId) &&
           fits(c.item) &&
-          (!unseen || c.rank <= 1),
+          (!unseen || c.rank <= 1) &&
+          (!spread || !c.item.factIds.some(id => asked.has(id))),
       );
+    const take = (format: QuestionFormat, unseen: boolean, anySection = false): boolean => {
+      const hit = find(format, unseen, anySection, true) ?? find(format, unseen, anySection, false);
       if (!hit) return false;
       used.add(hit.item.id);
       if (hit.item.state === 'template') {
+        // A template that cannot give a fair variant gives way to the next one.
         const v = numericVariant(scope, ctx, hit.item);
-        if (!v) return false;
+        if (!v) return take(format, unseen, anySection);
         fresh.push(v);
         items.push(v.content as VersionedQuestion);
       } else items.push(hit.item.content);
+      for (const id of hit.item.factIds) asked.add(id);
       return true;
     };
-    for (const want of spreadFormats(kinds, p.count, n)) {
+    const shortOf = (format: QuestionFormat) => {
+      const key = `${ctx.section.id}:${format}`;
+      const s = short.get(key) ?? { sectionId: ctx.section.id, format, count: 0 };
+      s.count++;
+      short.set(key, s);
+    };
+    for (const want of slots[n]!) {
       // Unseen or due for another look, in the format asked for.
       if (take(want, true)) continue;
       // Nothing unseen, but a model can write it: written for the shortfall.
       if (writable(want)) {
-        const key = `${ctx.section.id}:${want}`;
-        const s = short.get(key) ?? { sectionId: ctx.section.id, format: want, count: 0 };
-        s.count++;
-        short.set(key, s);
+        shortOf(want);
         continue;
       }
       // A code format the section cannot support comes from another section in the scope first,
-      // then gives way to another format asked for, and one with nothing unseen left repeats the
-      // oldest item seen.
+      // then gives way to another format asked for, a calculation first where the section has
+      // numbers, and one with nothing unseen left repeats the oldest item seen.
       if (take(want, true, true)) continue;
-      const other = formats.filter(f => f !== want);
+      const other = formats
+        .filter(f => f !== want)
+        .sort((a, b) => Number(b === 'numeric' && writable(b)) - Number(a === 'numeric' && writable(a)));
       if (other.some(f => take(f, true))) continue;
       const alt = other.find(writable);
       if (alt) {
-        const key = `${ctx.section.id}:${alt}`;
-        const s = short.get(key) ?? { sectionId: ctx.section.id, format: alt, count: 0 };
-        s.count++;
-        short.set(key, s);
+        shortOf(alt);
         continue;
       }
       [want, ...other].some(f => take(f, false));
@@ -760,6 +800,10 @@ async function writeChoices(
       reject('needs_context');
       continue;
     }
+    if (v.revealsAnswer) {
+      reject('gives_answer');
+      continue;
+    }
     if (v.ambiguity.trim() || v.correctOptions.length !== 1) {
       reject('ambiguous');
       continue;
@@ -840,6 +884,7 @@ async function writeNumeric(
     t: NumericTemplate;
     factIds: string[];
     blockIds: string[];
+    keys: string[];
     v: NonNullable<ReturnType<typeof variant>>;
     id: string;
   }[] = [];
@@ -862,6 +907,21 @@ async function writeNumeric(
       reject(problems[0]!);
       continue;
     }
+    // The same calculation twice in one batch, such as two total revenue sums, is one question:
+    // the same expression, or the same facts worked into the same unit.
+    const plain = (e: string | undefined) => (e ?? '').replace(/\s+/g, '').toLowerCase();
+    const facts = [...raw.facts].sort().join(' ');
+    if (
+      candidates.some(
+        c =>
+          c.p === p &&
+          (plain(c.t.expression) === plain(t.expression) ||
+            (plain(c.t.unit) === plain(t.unit) && [...c.keys].sort().join(' ') === facts)),
+      )
+    ) {
+      reject('duplicate');
+      continue;
+    }
     const v = variant(t);
     if (!v) {
       reject('not_finite');
@@ -873,6 +933,7 @@ async function writeNumeric(
       t,
       factIds: used.map(f => f.id),
       blockIds: [...new Set(used.flatMap(f => f.blockIds))],
+      keys: raw.facts,
       v,
       id: `t${n}`,
     });
@@ -897,6 +958,10 @@ async function writeNumeric(
       reject('needs_context');
       continue;
     }
+    if (v.revealsAnswer) {
+      reject('gives_answer');
+      continue;
+    }
     // One of them must agree with the computed answer within a hundredth.
     if (!got.some(n => Math.abs(n - c.v.answer) <= Math.max(c.v.tolerance, Math.abs(c.v.answer) * 0.01))) {
       reject('answer_disagrees');
@@ -908,7 +973,7 @@ async function writeNumeric(
         format: 'numeric',
         difficulty: 'reasoning',
         prompt: c.v.stem,
-        explanation: c.t.explanation,
+        explanation: c.v.explanation,
         blockIds: c.blockIds,
         factIds: c.factIds,
         numeric: { value: c.v.answer, tolerance: c.v.tolerance, ...(c.t.unit ? { unit: c.t.unit } : {}) },
@@ -983,6 +1048,10 @@ async function writeSelfChecks(
     }
     if (!v.selfContained) {
       reject('needs_context');
+      return false;
+    }
+    if (v.revealsAnswer) {
+      reject('gives_answer');
       return false;
     }
     return true;
