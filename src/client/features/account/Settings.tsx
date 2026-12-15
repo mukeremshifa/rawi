@@ -1,6 +1,7 @@
 import { DataNote, DeleteAccount } from '@/features/account/Pilot';
 import { useMemo, useState, type ReactNode } from 'react';
 import { NavLink, Navigate, useParams } from 'react-router-dom';
+import { toast } from 'sonner';
 import { preferencesPatch, type Me, type Preferences, type PreferenceFields } from '@shared/contracts/workspace';
 
 import { MOTION_LABEL, READING_SIZE_LABEL, THEME_LABEL } from '@/components/domain';
@@ -226,6 +227,8 @@ function PreferencesSection({
           setBase(saved);
           setDraft({ values: saved.values, timezone: saved.timezone });
           onSaved(saved);
+          // The save button ends a long page, so the confirmation shows wherever the student is.
+          toast.success(section === 'study' ? 'Study defaults saved' : 'Appearance saved');
         },
       },
     );
