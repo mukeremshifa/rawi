@@ -26,10 +26,10 @@ export function hintFor(q: Question): string | null {
     case 'numeric':
       return numeric(q);
     case 'ordering':
-      return q.sequence?.[0] ? `The first step is "${q.sequence[0]}".` : FALLBACK;
+      return q.sequence?.[0] ? `The first step is "${quoted(q.sequence[0])}".` : FALLBACK;
     case 'matching': {
       const pair = q.pairs?.length ? q.pairs[seed(q.id) % q.pairs.length]! : null;
-      return pair ? `"${pair.left}" goes with "${pair.right}".` : FALLBACK;
+      return pair ? `"${quoted(pair.left)}" goes with "${quoted(pair.right)}".` : FALLBACK;
     }
     default:
       return null;
@@ -52,6 +52,8 @@ const seed = (text: string) => {
   return h;
 };
 const count = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
+/** A part of the answer as quoted inside a hint's sentence, without a closing stop of its own. */
+const quoted = (text: string) => text.trim().replace(/[.,;:]+$/, '');
 const NUMBER = /^[-−]?\d[\d,]*(?:\.\d+)?$/;
 
 /**
@@ -100,7 +102,7 @@ function choice(q: Question) {
     .filter((o, i) => i !== key && !says(o, right))
     .sort((a, b) => seed(`${q.id}${a}`) - seed(`${q.id}${b}`))
     .slice(0, options.length > 2 ? 1 : 0)
-    .map(o => `"${o}"`);
+    .map(o => `"${quoted(o)}"`);
   if (!out.length) return FALLBACK;
   return `It is not ${out.length === 1 ? out[0] : `${out.slice(0, -1).join(', ')} or ${out.at(-1)}`}.`;
 }

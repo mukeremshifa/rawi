@@ -165,12 +165,12 @@ export async function fillRun(env: BackendBindings, workspaceId: string, runId: 
           })),
         );
         added += ids.length;
+        // Joining questions is not an edit the student could conflict with: they go after every
+        // position the student can have reached, so the revision their next save expects stays.
+        // The runner's poll brings them in.
         await tx
           .update(learningRuns)
-          .set({
-            pendingItems: sql`greatest(0, ${learningRuns.pendingItems} - ${ids.length})`,
-            revision: locked.revision + 1,
-          })
+          .set({ pendingItems: sql`greatest(0, ${learningRuns.pendingItems} - ${ids.length})` })
           .where(eq(learningRuns.id, runId));
       });
     let failure: string | null = null;
@@ -234,6 +234,7 @@ async function variantsOf(tx: Transaction, templates: (typeof bankItems.$inferIn
         ...t.content,
         id,
         prompt: v.stem,
+        explanation: v.explanation,
         numeric: { value: v.answer, tolerance: v.tolerance, ...(t.template!.unit ? { unit: t.template!.unit } : {}) },
       },
     });

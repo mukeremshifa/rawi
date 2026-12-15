@@ -9,7 +9,7 @@ import { attribute, DATA_RULE, escapeTags, house, parsed, schemaOf } from '../..
  * sees the key. Code builds multiple choice where facts allow it, and the second reader judges
  * the wrong answers a model writes.
  */
-export const QUESTIONS_PROMPT_VERSION = 'questions-v4';
+export const QUESTIONS_PROMPT_VERSION = 'questions-v5';
 
 export interface SectionInput {
   key: string;
@@ -85,6 +85,7 @@ export const stemTask: Task<StemInput, Stems> = {
       'You write multiple-choice questions for a university student from their course material: a stem, the correct answer and three wrong answers.',
       'Write one question per fact you are given, up to the number asked for. Keep the answer short. Every wrong answer is the same kind of thing as the correct one, about the same length, and plausible to a student who half-read the material: a confused term, a reversed cause, a claim from another section. Never use "all of the above" or "none of the above".',
       'recall asks for what the material states. reasoning asks why or how, with a short answer.',
+      'The stem never gives its answer away in its own words. It does not use the words of the correct answer or close synonyms of them, such as "cheaper alternatives" for a substitution effect, so a student cannot pick it by matching words. Write "Why does a demand curve slope downwards?", never "Buyers switch to cheaper alternatives and lose purchasing power. Which two effects explain why demand slopes downwards?" Asking which term fits a case, such as two goods where a rise in the price of one raises demand for the other, is fair.',
       ...common(i.language),
     ].join('\n'),
     prompt: `<document title="${attribute(i.materialTitle)}">\n${sectionsXml(i.sections)}\n</document>\nWrite up to ${i.count} questions.`,
@@ -106,7 +107,11 @@ const numericSchema = z.object({
         .describe('The answer from the parameters, using + - * / ^ ( ) and sqrt, ln, log, exp, abs, round, min, max'),
       unit: z.string().nullable(),
       decimals: z.number().int().describe('Decimal places the answer is given to, 0 to 4'),
-      explanation: z.string().describe('How the answer is worked out, with {name} for parameters'),
+      explanation: z
+        .string()
+        .describe(
+          'How the answer is worked out, step by step with its numbers: {name} for a parameter and {=expression} for each value worked out on the way, such as {=price * quantity}. It gives every value the answer depends on and ends with the answer',
+        ),
     }),
   ),
 });
@@ -129,10 +134,13 @@ export const numericTask: Task<NumericInput, Templates> = {
     system: [
       'You write numeric practice questions as templates for a university student, applying a formula or relation the material states.',
       'Each template has parameters with realistic ranges and a step, a stem that uses every parameter as {name}, and an expression that computes the answer from the parameters. The answer must follow from the material, not from outside knowledge.',
-      'Write a template only when the material gives a formula or a calculation a student can repeat with new values. Otherwise return none.',
+      'Write a template only when the material gives a formula or a calculation a student can repeat with new values. Otherwise return none. Prefer the calculations the material works through, such as a worked example, set with new values.',
+      'Give each parameter a range that keeps every variant sensible: a new value never equal to the old one, no division by zero, and quantities that stay positive. Two prices in one question, such as a price before and after a change, get ranges that do not overlap.',
+      'Each question asks for exactly one number, the one the expression gives. Never ask for two values at once, such as "the equilibrium price and quantity": ask for one, and work out any other on the way in the explanation.',
+      'The explanation shows the working with numbers, never only a description. Write "Set {a} - {b}P equal to {c} + {d}P, so P = {=(a - c) / (b + d)}. Then Q = {a} - {b} × {=(a - c) / (b + d)} = {=a - b * (a - c) / (b + d)}.", never "Set demand equal to supply and solve."',
       ...common(i.language),
     ].join('\n'),
-    prompt: `<document title="${attribute(i.materialTitle)}">\n${sectionsXml(i.sections)}\n</document>\nWrite up to ${i.count} templates.`,
+    prompt: `<document title="${attribute(i.materialTitle)}">\n${sectionsXml(i.sections)}\n</document>\nWrite up to ${i.count} templates, one for each section in turn, each from that section's own facts.`,
     schema: schemaOf(numericSchema),
   }),
   check: r => parsed(numericSchema, r.json),
@@ -201,7 +209,12 @@ const solveSchema = z.object({
       selfContained: z
         .boolean()
         .describe(
-          'A student who studied the topic but cannot see this source can tell what the question is about. False when it refers to a specific case, study, example, number or result that it does not itself describe, such as "the example", "the study", "the survey" or "the 11-mark difference" when the question never says what that was, or when it already states the answer it asks for',
+          'A student who studied the topic but cannot see this source can tell what the question is about. False when it refers to a specific case, study, example, number or result that it does not itself describe, such as "the example", "the study", "the survey" or "the 11-mark difference" when the question never says what that was',
+        ),
+      revealsAnswer: z
+        .boolean()
+        .describe(
+          "The question gives its answer away in its own words: it states the answer, or uses the answer's words or close synonyms of them, so a student could pick it by matching words rather than knowing the material. For example, a stem that says buyers switch to cheaper alternatives and lose purchasing power, then asks which two effects explain downward-sloping demand, when the answer is the substitution and income effects. A question that asks which term fits a case or a description in other words, such as how tea and coffee are related when a rise in the price of tea raises demand for coffee, does not give its answer away",
         ),
     }),
   ),
