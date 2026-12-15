@@ -11,7 +11,7 @@ import type { BlockInput, ListContent, Span, marks } from '../../../shared/contr
  * Markdown is parsed with mdast. Raw HTML and images are dropped, and links
  * survive only for http and https. Plain text keeps its paragraphs as typed.
  */
-export const MARKDOWN_ADAPTER_VERSION = 'mdast-1';
+export const MARKDOWN_ADAPTER_VERSION = 'mdast-2';
 type Mark = (typeof marks)[number];
 
 function phrasing(nodes: PhrasingContent[], active: Mark[] = []): Span[] {
@@ -104,7 +104,26 @@ function list(node: List): ListContent | null {
   return items.length ? { ordered: !!node.ordered, items } : null;
 }
 
-function block(node: RootContent, out: BlockInput[]) {
+/**
+ * A paragraph that is only `$$...$$`, written on one line, is a displayed equation. Markdown reads it
+ * as inline maths, and only a fenced `$$` block becomes an equation without this.
+ */
+function displayedMath(node: RootContent, source: string) {
+  if (node.type !== 'paragraph') return null;
+  const parts = node.children.filter(c => !(c.type === 'text' && !c.value.trim()));
+  const only = parts.length === 1 && parts[0]!.type === 'inlineMath' ? parts[0] : null;
+  const at = only?.position;
+  if (!only || !at || at.start.offset === undefined || at.end.offset === undefined) return null;
+  const written = source.slice(at.start.offset, at.end.offset);
+  return written.startsWith('$$') && written.endsWith('$$') && only.value.trim() ? only.value.trim() : null;
+}
+
+function block(node: RootContent, out: BlockInput[], source = '') {
+  const shown = displayedMath(node, source);
+  if (shown) {
+    out.push({ type: 'equation', content: { latex: shown } });
+    return;
+  }
   switch (node.type) {
     case 'heading': {
       const spans = trimSpans(phrasing(node.children));
@@ -167,6 +186,6 @@ export function markdownBlocks(source: string, format: 'md' | 'txt'): BlockInput
     extensions: [gfm(), math()],
     mdastExtensions: [gfmFromMarkdown(), mathFromMarkdown()],
   });
-  for (const node of tree.children) block(node, out);
+  for (const node of tree.children) block(node, out, source);
   return out;
 }

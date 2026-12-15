@@ -46,12 +46,29 @@ function marked(node: ReactNode, marks: (typeof markNames)[number][] | undefined
   return out;
 }
 
+/** Punctuation that opens the text after a formula, kept on the formula's line. */
+const TRAILING = /^[.,:;!?)\]]+/;
+
 export function Spans({ spans }: { spans: Span[] }) {
   return (
     <>
       {spans.map((s, i) => {
-        if (s.type === 'math') return <MathView key={i} latex={s.latex} />;
-        const body = marked(<Text text={s.text} />, s.marks);
+        const before = spans[i - 1];
+        if (s.type === 'math') {
+          const next = spans[i + 1];
+          const tail = next?.type === 'text' ? (TRAILING.exec(next.text)?.[0] ?? '') : '';
+          return tail ? (
+            <span key={i} className="whitespace-nowrap">
+              <MathView latex={s.latex} />
+              {marked(<Text text={tail} />, next?.type === 'text' ? next.marks : undefined)}
+            </span>
+          ) : (
+            <MathView key={i} latex={s.latex} />
+          );
+        }
+        const text = before?.type === 'math' && s.type === 'text' ? s.text.replace(TRAILING, '') : s.text;
+        if (!text) return null;
+        const body = marked(<Text text={text} />, s.marks);
         return s.type === 'link' ? (
           <a key={i} href={s.href} target="_blank" rel="noreferrer noopener">
             {body}
