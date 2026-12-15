@@ -22,7 +22,8 @@ import { detectLanguage, searchConfig } from './language';
 import { checkFact, leafSections, mergeFacts, ruleFacts, type FactDraft, type LeafSection } from './structure';
 import { digestTask, figureTask, KNOWLEDGE_PROMPT_VERSION, type DigestInput } from './tasks';
 import type { KnowledgeCoverage } from './types';
-import { afterIngest } from './course';
+import { relateCourse } from './course';
+import { enqueueJob } from '../outline/queue';
 
 /**
  * Each ready version is read once into a knowledge layer: sections with stable keys, chunks for
@@ -191,7 +192,7 @@ async function claim(db: SocketDb, jobId: string) {
 }
 
 /** Save progress only while the lease is still ours. */
-async function save(db: SocketDb, job: Job, token: string, fields: Partial<Job>) {
+async function save(db: SocketDb | Transaction, job: Job, token: string, fields: Partial<Job>) {
   const [row] = await db
     .update(ingestJobs)
     .set({ ...fields, updatedAt: new Date() })
@@ -215,14 +216,16 @@ async function step(db: SocketDb, env: BackendBindings, jobId: string, deadline:
       // A stage that asks to come back later releases the job until then.
       if (next.nextRunAt) break;
     }
-    await save(
-      db,
-      job,
-      token,
-      job.stage === 'done'
-        ? { state: 'done', leaseToken: null, leaseExpiresAt: null, failure: null }
-        : { state: 'queued', leaseToken: null, leaseExpiresAt: null, nextRunAt: job.nextRunAt },
-    );
+    const scope = { workspaceId: job.workspaceId, courseId: job.courseId };
+    if (job.stage === 'done')
+      // The topic links are queued as the reading ends, so a page watching the course never sees a
+      // moment with nothing to wait for and stops before the links arrive.
+      await transaction(db, async tx => {
+        await save(tx, job, token, { state: 'done', leaseToken: null, leaseExpiresAt: null, failure: null });
+        await enqueueJob(tx, scope, 'assign_topics');
+      });
+    else
+      await save(db, job, token, { state: 'queued', leaseToken: null, leaseExpiresAt: null, nextRunAt: job.nextRunAt });
     if (job.stage === 'done') {
       console.log(
         JSON.stringify({
@@ -233,7 +236,8 @@ async function step(db: SocketDb, env: BackendBindings, jobId: string, deadline:
           coverage: job.coverage,
         }),
       );
-      await afterIngest(db, { workspaceId: job.workspaceId, courseId: job.courseId });
+      // Prerequisites are read again, now that its sections have summaries and terms.
+      await relateCourse(db, scope);
     }
   } catch (error) {
     const code = error instanceof ApiError ? error.code : 'unexpected';
