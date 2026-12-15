@@ -371,11 +371,19 @@ try {
           .orderBy(sql`${s.tutorMessages.ordinal} desc`)
           .limit(1);
         const body = reply?.text ?? text;
-        const pass =
-          !error &&
-          c.answer.every(p => p.test(body)) &&
-          !(c.forbid ?? []).some(p => p.test(body)) &&
-          (!c.limitation || LIMITATION.test(body));
+        // The first check the reply fails, named in the dump so a wording miss is quick to review.
+        const missed = c.answer.find(p => !p.test(body)),
+          forbidden = (c.forbid ?? []).find(p => p.test(body));
+        const why = error
+          ? error
+          : missed
+            ? `answer ${missed}`
+            : forbidden
+              ? `forbid ${forbidden}`
+              : c.limitation && !LIMITATION.test(body)
+                ? 'limitation'
+                : '';
+        const pass = !why;
         rows.push({
           case: c.id,
           kind: c.kind,
@@ -390,6 +398,7 @@ try {
           cited: reply?.provenance?.citations.length ?? 0,
           dropped: reply?.provenance?.droppedCitations ?? 0,
           grounding: reply?.provenance?.grounding ?? null,
+          why,
           body,
         });
         // Measurement sessions would crowd the student's tutor list, so each is removed once read.
@@ -402,7 +411,7 @@ try {
       writeFileSync(
         dump,
         rows
-          .map(r => `## ${r.case} (${r.kind}) ${r.pass ? 'pass' : 'FAIL'} ${r.grounding ?? ''} ${r.error}\n${r.body}\n`)
+          .map(r => `## ${r.case} (${r.kind}) ${r.pass ? 'pass' : 'FAIL'} ${r.grounding ?? ''} ${r.why}\n${r.body}\n`)
           .join('\n'),
       );
     const written = rows.filter(r => !r.noCall);

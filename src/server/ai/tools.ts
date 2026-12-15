@@ -54,6 +54,12 @@ export interface Toolkit<I> {
    * usual length is reached, such as once its first sentence is plainly part of the reply.
    */
   shows?: (held: string) => boolean;
+  /**
+   * Calls code makes for the model before its first step, when the input plainly needs a tool, such
+   * as a hint on a question the student has open. They run as the model's own calls would, and the
+   * model replies from their results without spending a step to ask for them.
+   */
+  first?: (input: I) => { name: string; args?: Record<string, unknown> }[];
 }
 
 /** A refusal the model can act on, such as an id that does not exist. */

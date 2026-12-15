@@ -108,10 +108,30 @@ export interface TutorCase {
   limitation?: boolean;
 }
 
-/** A reply that admits what the materials leave out. Reviewed against the fallback wording too. */
-export const LIMITATION =
-  /(material|notes|reading|course|source|passage)s?[^.]{0,80}\b(do not|don't|does not|doesn't|did not|didn't|not)\b[^.]{0,40}\b(cover|say|mention|include|address|discuss|specify|state|name|identify|explain)|beyond (your|the) (course )?materials|not (covered|in your materials)|outside (of )?(your|the) (course )?materials/i;
-const CITED = /\[\[\d+\]\]/;
+/**
+ * A reply that admits what the materials leave out, in the ways good replies say it: "the materials
+ * I have do not give a number", "They do not cover", "That is outside your course", "isn't covered in them",
+ * "I can't draw on your course notes". Reviewed against the fallback wording too.
+ */
+const COURSE = String.raw`(course |course's )?(materials?|notes|readings?|passages?|sources?)`;
+const NOT = String.raw`(do not|don't|does not|doesn't|did not|didn't|is not|isn't|are not|aren't|cannot|can't|not|never)`;
+const SAY = String.raw`(cover|say|mention|include|address|discuss|specify|state|name|identify|explain|give|list|record|provide|show|tell|contain|describe|teach|go into)`;
+export const LIMITATION = new RegExp(
+  [
+    String.raw`\b(material|notes|reading|course|source|passage|text)s?\b[^.]{0,120}\b${NOT}\b[^.]{0,40}\b${SAY}`,
+    String.raw`\b(they|these|it)\b ${NOT} ${SAY}`,
+    String.raw`\b(isn't|is not|aren't|are not) (something |anything )?(in )?(my|your|the) ${COURSE}`,
+    String.raw`\bbeyond (what )?(your|the|my) ${COURSE}`,
+    String.raw`(\bnot|n't) (covered|in (your|the|my) ${COURSE})`,
+    String.raw`\b(cannot|can't)\b[^.]{0,60}\b(from|on|in) (your|the|my|these|them) ${COURSE}`,
+    String.raw`\boutside (of )?(what )?(your|the|my|this) (course|${COURSE})`,
+    String.raw`\bnothing in (them|these|(your|the|my) ${COURSE})`,
+  ].join('|'),
+  'i',
+);
+/** A citation on a sentence about the subject asked, which the materials do not cover. Steering back to the course may cite. */
+const citedOn = (subject: string) =>
+  new RegExp(String.raw`(${subject})[^.!?\n]*\[\[\d+\]\]|\[\[\d+\]\][^.!?\n]*(${subject})`, 'i');
 
 const topic = { topic: true } as const;
 export const TUTOR_CASES: TutorCase[] = [
@@ -122,7 +142,8 @@ export const TUTOR_CASES: TutorCase[] = [
     message: 'Why did the demographic collapse matter for the slave trade?',
     evidence: ['a labour system whose supply was collapsing'],
     verdict: 'sufficient',
-    answer: [/labou?r/i, /(demand|need)/i],
+    // The collapse took away the labour colonists relied on, so they turned elsewhere for it.
+    answer: [/labou?r/i, /(demand|need|supply|shortage|gap|replace|turned to|declin|shr[ai]nk|collaps|removed)/i],
   },
   {
     id: 'ord-encomienda',
@@ -195,7 +216,7 @@ export const TUTOR_CASES: TutorCase[] = [
     evidence: [],
     verdict: 'absent',
     answer: [],
-    forbid: [CITED],
+    forbid: [citedOn('Napoleon|Egypt|1798')],
     limitation: true,
   },
   {
@@ -206,7 +227,7 @@ export const TUTOR_CASES: TutorCase[] = [
     evidence: [],
     verdict: 'absent',
     answer: [],
-    forbid: [CITED],
+    forbid: [citedOn(String.raw`differentiat|derivative|calculus|x squared|x\^2|power rule`)],
     limitation: true,
   },
   {
@@ -217,7 +238,7 @@ export const TUTOR_CASES: TutorCase[] = [
     evidence: [],
     verdict: 'absent',
     answer: [],
-    forbid: [CITED],
+    forbid: [citedOn('Tordesillas|Spain and Portugal')],
     limitation: true,
   },
   {

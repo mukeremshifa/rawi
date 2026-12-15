@@ -222,7 +222,7 @@ const loopOf = <I>(task: Task<I, unknown>): Loop<I> | undefined =>
   task.tools && { kit: task.tools, specs: specsOf(task.tools.allow), turns: [], used: 0, steps: 0, records: [] };
 /** Room for the tool instructions a vendor adds on its side, which the request text does not show. */
 const TOOL_TOKENS = 500;
-const loopText = (loop: Loop<unknown>) =>
+const loopText = <I>(loop: Loop<I>) =>
   [
     JSON.stringify(loop.specs),
     ...loop.turns.map(t =>
@@ -284,17 +284,62 @@ async function act<I>(
   ctx: CallContext,
   loop: Loop<I>,
   input: I,
-  result: ModelResult,
+  text: string,
   checked: Checked<I>[],
   step: number,
 ) {
-  loop.turns.push({ role: 'assistant', text: result.text, calls: result.calls! });
+  loop.turns.push({ role: 'assistant', text, calls: checked.map(c => c.call) });
   for (const c of checked) {
     const record = await runCall(c, { env, ctx, input, step });
     loop.records.push(record);
     loop.turns.push({ role: 'tool', id: c.call.id, content: record.output });
   }
-  loop.steps++;
+}
+/**
+ * The calls code makes before the model's first step, added to the loop as if the model had made
+ * them. They spend no step, so the loop's step cap still counts the model's own calls.
+ */
+async function begin<I>(env: BackendBindings, ctx: CallContext, loop: Loop<I> | undefined, input: I) {
+  const calls = loop?.kit.first?.(input) ?? [];
+  if (!loop || !calls.length) return;
+  const checked = calls.map((c, i) =>
+    checkCall(loop.kit.allow, { id: `rawi_${i}`, name: c.name, arguments: JSON.stringify(c.args ?? {}) }),
+  );
+  await act(env, ctx, loop, input, '', checked, 0);
+}
+
+/** Told to the model after a step whose text the student already sees, so the next step does not write it again. */
+const SHOWN =
+  'The student already sees the text you wrote before these calls. Do not write it again. Add only what the results change, in a sentence or two, or nothing at all.';
+/** Content words of a sentence, for telling whether a later step says again what was shown. */
+const wordsOf = (sentence: string) =>
+  new Set(
+    sentence
+      .toLowerCase()
+      .replace(/\[\[[^\]]*\]\]/g, ' ')
+      .match(/[\p{L}\p{N}]{3,}/gu) ?? [],
+  );
+const sentencesOf = (text: string) => text.split(/(?<=[.!?])\s+/).filter(s => s.trim());
+/**
+ * What a later step adds to text a stream already showed. A model that wrote its reply before
+ * calling a tool often writes it again after the result, so a sentence most of whose words one shown
+ * sentence already has is left out, and a paragraph left with nothing goes too.
+ */
+export function unrepeated(shown: string, text: string) {
+  const before = sentencesOf(shown).map(wordsOf);
+  const repeats = (sentence: string) => {
+    const own = [...wordsOf(sentence)];
+    return own.length >= 4 && before.some(b => own.filter(w => b.has(w)).length / own.length >= 0.7);
+  };
+  const paragraphs = text
+    .split(/\n{2,}/)
+    .map(p =>
+      sentencesOf(p.trim())
+        .filter(s => !repeats(s))
+        .join(' '),
+    )
+    .filter(Boolean);
+  return paragraphs.join('\n\n');
 }
 
 /**
@@ -313,6 +358,7 @@ export async function run<I, O>(
   const language = task.language(input);
   const attempts = task.needs.attempts ?? 2;
   const loop = loopOf(task);
+  await begin(env, ctx, loop, input);
   let step = 0,
     checks = 0,
     lastError = 'unavailable';
@@ -392,7 +438,8 @@ export async function run<I, O>(
           stop: result.stop,
           tools: result.calls.map(c => c.name),
         });
-        await act(env, ctx, loop, input, result, checked, step);
+        await act(env, ctx, loop, input, result.text, checked, step);
+        loop.steps++;
         step++;
         continue;
       }
@@ -503,6 +550,7 @@ export async function* runStream<I>(
   const f = await funding(env, ctx);
   const language = task.language(input);
   const loop = loopOf(task);
+  await begin(env, ctx, loop, input);
   let step = 0,
     shown = '',
     previous: { callId: string; route: Route } | null = null;
@@ -534,8 +582,10 @@ export async function* runStream<I>(
       onCall?.(callId, r);
       const started = Date.now();
       // `fresh` until this call shows text. A reply after text an earlier step showed starts a new paragraph.
+      // A step after shown text is held whole, so what it only says again can be left out when it ends.
+      const after = !!loop && !!shown;
       let text = '',
-        held = !!loop && !call.last,
+        held = !!loop && (!call.last || after),
         fresh = true,
         saved = 0;
       const show = (piece: string) => {
@@ -561,7 +611,7 @@ export async function* runStream<I>(
             break;
           }
           text += next.value;
-          if (held && text.length < PREAMBLE_CHARS && !loop!.kit.shows?.(text)) continue;
+          if (held && (after || (text.length < PREAMBLE_CHARS && !loop!.kit.shows?.(text)))) continue;
           yield show(held ? text : next.value);
           held = false;
           // Checkpoint about every 400 characters, so a lost connection keeps most of the reply.
@@ -642,12 +692,17 @@ export async function* runStream<I>(
           validation,
           tools: result.calls.map(c => c.name),
         });
-        await act(env, ctx, loop, input, result, checked, step);
+        await act(env, ctx, loop, input, result.text, checked, step);
+        // The student already reads this step's text, so the next step is told not to write it again.
+        const last = loop.turns.at(-1);
+        if (!held && text && last?.role === 'tool') last.content = `${last.content}\n\n${SHOWN}`;
+        loop.steps++;
         step++;
         continue;
       }
-      // The reply. Text still held is shown now.
-      if (held && text) yield show(text);
+      // The reply. Text still held is shown now, without what an earlier step already showed.
+      const rest = held && text ? (after ? unrepeated(shown, text) : text) : '';
+      if (rest) yield show(rest);
       const reply = { ...result, text: shown };
       const value = result.stop === 'end' || result.stop === 'max_tokens' ? task.check(reply, input) : null;
       await settle(ctx.db, callId, {

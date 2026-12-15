@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { transaction } from '../../db/client';
 import { courses, knowledgeChunks, plannerState } from '../../db/schema';
 import { tool, ToolError, type ToolUse } from '../../ai/tools';
+import { escapeTags } from '../../ai/style';
 import { addDays, daysBetweenDates } from '../../../shared/domain/planner';
 import type { NextMove } from '../../../shared/contracts/tutor';
 import { retrieve, type Passage } from '../knowledge/retrieve';
@@ -144,15 +145,66 @@ const poseQuestion = tool({
   },
 });
 
+/** Turns that already have the hint, so a second call is refused rather than run again. */
+const hinted = new WeakSet<TutorInput>();
+
 const giveHint = tool({
   name: 'give_hint',
   description:
-    'Get the hint Rawi gives for the bank question the student has open. Put it in your own words. It never contains the answer.',
+    'Get the hint Rawi gives for the bank question the student has open, with the passage the question comes from. Put the hint in your own words. It never contains the answer.',
   input: z.object({}),
-  run: async (_args, { input }: Use) => {
+  run: async (_args, { ctx, input }: Use) => {
     const open = input.check && !input.check.result ? input.check : null;
     if (!open) throw new ToolError('No bank question is open. Give a hint in your own words.');
-    return open.hint ?? 'This question has no written hint. Point to the idea it depends on without giving the answer.';
+    if (hinted.has(input))
+      throw new ToolError('The hint is already in an earlier give_hint result. Write your reply from it.');
+    hinted.add(input);
+    const hint =
+      open.hint ?? 'This question has no written hint. Point to the idea it depends on without giving the answer.';
+    // The passage the question was written from, so the nudge can point to it with a citation.
+    const source = open.source;
+    const rows = source?.blockIds.length
+      ? await ctx.db
+          .select({
+            versionId: knowledgeChunks.versionId,
+            materialId: knowledgeChunks.materialId,
+            sectionId: knowledgeChunks.sectionId,
+            blockIds: knowledgeChunks.blockIds,
+            heading: knowledgeChunks.heading,
+            text: knowledgeChunks.text,
+            kind: knowledgeChunks.kind,
+          })
+          .from(knowledgeChunks)
+          .where(
+            and(
+              eq(knowledgeChunks.workspaceId, ctx.workspaceId),
+              eq(knowledgeChunks.versionId, source.versionId),
+              sql`${knowledgeChunks.blockIds} ?| ${`{${source.blockIds.join(',')}}`}::text[]`,
+            ),
+          )
+          .orderBy(asc(knowledgeChunks.ordinal))
+          .limit(2)
+      : [];
+    const passages = adopt(
+      input,
+      rows.map(({ sectionId, ...r }) => {
+        const section = input.sections.find(s => s.id === sectionId);
+        return {
+          ...r,
+          materialTitle: section?.material ?? '',
+          sectionSummary: section?.summary ?? null,
+          inScope: !input.scope || (!!sectionId && input.ids.sectionIds.includes(sectionId)),
+        };
+      }),
+    );
+    return [
+      `<hint>\n${escapeTags(hint)}\n</hint>`,
+      passages.length
+        ? `The question comes from this part of the student's materials, which holds its answer. You may point them to where it is, citing it, but never quote or state the part that answers the question.\n<course_material>\n${passageBlock(passages, !!input.scope)}\n</course_material>`
+        : '',
+    ]
+      .filter(Boolean)
+      .join('\n\n');
   },
 });
 

@@ -76,8 +76,8 @@ import { activityKeys, keys, pathKey } from '@/lib/query';
 import { useArchived, usePageMeta } from '@/lib/shell';
 import { cn } from '@/lib/utils';
 
+/** Help chips. Each sends one message: what is typed in the box, or the chip's own words when the box is empty. */
 const ACTIONS = [
-  { value: 'message', label: 'Answer my question' },
   { value: 'explain', label: 'Explain it' },
   { value: 'example', label: 'Give an example' },
   { value: 'hint', label: 'Give me a hint' },
@@ -471,7 +471,6 @@ export function Tutor() {
   const save = useSave();
   const courseArchived = useArchived();
   const [text, setText] = useState('');
-  const [action, setAction] = useState('message');
   const [renaming, setRenaming] = useState<string | null>(null);
   const [panel, setPanel] = useState<
     null | { kind: 'source'; message: TutorMessage; index: number } | { kind: 'summary' } | { kind: 'details' }
@@ -640,6 +639,22 @@ export function Tutor() {
       },
       () => setRenaming(null),
     );
+  // A help chip sends at once, so it shapes this one message only and never stays on for the next.
+  const sendBox = (action = 'message', words?: string) => {
+    const typed = text.trim() ? text : (words ?? '');
+    if (!asking && (typed.trim() || pending.current))
+      ask({
+        path: `/v1/tutor/${id}/ask`,
+        method: 'POST',
+        body: {
+          operationId: crypto.randomUUID(),
+          expectedRevision: s.revision,
+          text: typed,
+          action,
+          ...(firstLanguage && inFirst ? { reply: firstLanguage } : {}),
+        },
+      });
+  };
   const confirmEnd = async () => {
     if (
       await confirm({
@@ -800,6 +815,19 @@ export function Tutor() {
                       {m.provenance?.outsideScope && !beyond(m.provenance.grounding) && (
                         <span>From outside what you are working on</span>
                       )}
+                      {m.provenance?.read && (
+                        <Link
+                          className="text-primary-text inline-flex items-center gap-1.5 underline-offset-2 hover:underline"
+                          to={blockPath(
+                            m.provenance.read.materialId,
+                            m.provenance.read.versionId,
+                            m.provenance.read.blockIds[0],
+                          )}
+                        >
+                          <BookOpenIcon className="size-3.5" aria-hidden />
+                          Open "{m.provenance.read.heading}" in the reader
+                        </Link>
+                      )}
                       {citations.length > 0 && (
                         <button
                           type="button"
@@ -928,18 +956,7 @@ export function Tutor() {
             className="mx-auto flex max-w-3xl flex-col gap-tight px-gutter py-3"
             onSubmit={e => {
               e.preventDefault();
-              if (!asking && (text.trim() || pending.current))
-                ask({
-                  path: `/v1/tutor/${id}/ask`,
-                  method: 'POST',
-                  body: {
-                    operationId: crypto.randomUUID(),
-                    expectedRevision: s.revision,
-                    text,
-                    action,
-                    ...(firstLanguage && inFirst ? { reply: firstLanguage } : {}),
-                  },
-                });
+              sendBox();
             }}
           >
             {!closed && d.next && !busy && (
@@ -965,19 +982,13 @@ export function Tutor() {
             ) : (
               <>
                 <div role="group" aria-label="How to help" className="flex flex-wrap gap-1.5">
-                  {ACTIONS.filter(a => a.value !== 'message').map(a => (
+                  {ACTIONS.map(a => (
                     <button
                       key={a.value}
                       type="button"
-                      aria-pressed={action === a.value}
                       disabled={busy}
-                      onClick={() => setAction(action === a.value ? 'message' : a.value)}
-                      className={cn(
-                        'rounded-full border px-3 py-1 text-sm transition-colors disabled:opacity-50',
-                        action === a.value
-                          ? 'border-primary-subtle-border bg-primary-subtle text-primary-text'
-                          : 'text-muted-foreground hover:bg-hover hover:text-foreground',
-                      )}
+                      onClick={() => sendBox(a.value, `${a.label}.`)}
+                      className="text-muted-foreground hover:bg-hover hover:text-foreground rounded-full border px-3 py-1 text-sm transition-colors disabled:opacity-50"
                     >
                       {a.label}
                     </button>
