@@ -527,7 +527,11 @@ export async function draw(
           (!spread || !c.item.factIds.some(id => asked.has(id))),
       );
     const take = (format: QuestionFormat, unseen: boolean, anySection = false): boolean => {
-      const hit = find(format, unseen, anySection, true) ?? find(format, unseen, anySection, false);
+      // A fact asked again in another format gives the answer away, such as a blank for a number
+      // and then a choice of that number. One a model can write is written fresh instead.
+      const hit =
+        find(format, unseen, anySection, true) ??
+        (unseen && !anySection && writable(format) ? undefined : find(format, unseen, anySection, false));
       if (!hit) return false;
       used.add(hit.item.id);
       if (hit.item.state === 'template') {

@@ -139,7 +139,8 @@ export async function fillRun(env: BackendBindings, workspaceId: string, runId: 
     const ctx: CallContext = { db, workspaceId, operationId: op.id, budget: drawBudget() };
     // Quick, and the student may reach these first, so the blanks go before any writing.
     await checkBlanks(env, ctx, workspaceId, blanks).catch(() => undefined);
-    let added = 0;
+    let added = 0,
+      repeated = 0;
     const append = async (rows: (typeof bankItems.$inferInsert)[]) =>
       transaction(db, async tx => {
         const [locked] = await tx.select().from(learningRuns).where(eq(learningRuns.id, runId)).for('update');
@@ -148,29 +149,43 @@ export async function fillRun(env: BackendBindings, workspaceId: string, runId: 
           .select({ position: sql<number>`coalesce(max(${setItems.position}), -1)::int` })
           .from(setItems)
           .where(eq(setItems.setId, locked.setId));
+        // A question on facts the set already asks about stays in the bank for a later set. The
+        // model writes from the whole section, so it can land on a fact asked a moment ago.
+        const asked = new Set(
+          (
+            await tx
+              .select({ factIds: bankItems.factIds })
+              .from(setItems)
+              .innerJoin(bankItems, eq(bankItems.id, setItems.questionId))
+              .where(eq(setItems.setId, locked.setId))
+          ).flatMap(r => r.factIds),
+        );
+        const fresh = rows.filter(r => !(r.factIds?.length && r.factIds.every(id => asked.has(id))));
+        const left = rows.length - fresh.length;
+        repeated += left;
         // Numeric templates join as a fresh variant each.
-        const playable = rows.filter(r => r.state !== 'template');
-        const templates = rows.filter(r => r.state === 'template');
+        const playable = fresh.filter(r => r.state !== 'template');
+        const templates = fresh.filter(r => r.state === 'template');
         const variants = templates.length ? await variantsOf(tx, templates) : [];
         const ids = [...playable.map(r => r.id!), ...variants];
-        if (!ids.length) return;
-        await tx.insert(setItems).values(
-          ids.map((questionId, i) => ({
-            id: crypto.randomUUID(),
-            workspaceId,
-            courseId: run.courseId,
-            setId: locked.setId,
-            questionId,
-            position: last!.position + 1 + i,
-          })),
-        );
+        if (ids.length)
+          await tx.insert(setItems).values(
+            ids.map((questionId, i) => ({
+              id: crypto.randomUUID(),
+              workspaceId,
+              courseId: run.courseId,
+              setId: locked.setId,
+              questionId,
+              position: last!.position + 1 + i,
+            })),
+          );
         added += ids.length;
         // Joining questions is not an edit the student could conflict with: they go after every
         // position the student can have reached, so the revision their next save expects stays.
         // The runner's poll brings them in.
         await tx
           .update(learningRuns)
-          .set({ pendingItems: sql`greatest(0, ${learningRuns.pendingItems} - ${ids.length})` })
+          .set({ pendingItems: sql`greatest(0, ${learningRuns.pendingItems} - ${ids.length + left})` })
           .where(eq(learningRuns.id, runId));
       });
     let failure: string | null = null;
@@ -180,7 +195,8 @@ export async function fillRun(env: BackendBindings, workspaceId: string, runId: 
       failure = error instanceof ApiError ? error.message : 'Writing questions stopped.';
     }
     const wanted = shortfall.reduce((n, s) => n + s.count, 0);
-    const missing = Math.max(0, wanted - added);
+    // A repeat left out is not a failure to write, so the note does not count it.
+    const missing = Math.max(0, wanted - added - repeated);
     await db
       .update(learningRuns)
       .set({
