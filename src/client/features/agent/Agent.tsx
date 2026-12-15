@@ -107,7 +107,14 @@ export function Agent() {
           ) : (
             <ol className="flex flex-col">
               {runs.map((r, i) => (
-                <RunItem key={r.id} run={r} last={i === runs.length - 1} courseName={courseName} timeZone={timeZone} />
+                <RunItem
+                  key={r.id}
+                  run={r}
+                  latest={i === 0}
+                  last={i === runs.length - 1}
+                  courseName={courseName}
+                  timeZone={timeZone}
+                />
               ))}
             </ol>
           )}
@@ -156,32 +163,40 @@ function Checks({ checks }: { checks: AgentView['checks'] }) {
   );
 }
 
-/** One run on the timeline. A run where every step had nothing to do takes a single line. */
+/**
+ * One run on the timeline. A run where every step had nothing to do takes a single line, with what
+ * Rawi looked at and why it did nothing under it: open on the latest run, a click away on older ones.
+ */
 function RunItem({
   run,
+  latest,
   last,
   courseName,
   timeZone,
 }: {
   run: AgentRun;
+  latest: boolean;
   last: boolean;
   courseName: (id: string | null) => string;
   timeZone?: string;
 }) {
   const [open, setOpen] = useState(false);
+  const [explained, setExplained] = useState(latest);
   const shown = open ? run.actions : run.actions.filter(a => a.status !== 'skipped');
   const hidden = run.actions.length - shown.length;
-  // Nothing was done: one line, with what Rawi looked at kept for a hover.
   const quiet = !shown.length && run.state !== 'running';
-  const looked = run.observation
+  const looked = run.observation?.courses.length
     ? `Looked at ${run.observation.courses
         .map(c =>
           [
             c.name,
-            c.goal ? `${c.goal}${c.daysToGoal !== null ? ` in ${c.daysToGoal} days` : ''}` : '',
+            c.goal ? `${c.goal}${c.daysToGoal !== null ? ` ${daysText(c.daysToGoal)}` : ''}` : '',
             c.shaky ? `${c.shaky} shaky` : '',
+            c.unchecked ? `${c.unchecked} not checked yet` : '',
             c.due ? `${c.due} due` : '',
             c.languageSupported ? `${c.languageSupported} with language support` : '',
+            `${c.plannedThisWeek} ${c.plannedThisWeek === 1 ? 'session' : 'sessions'} planned this week`,
+            c.missed ? `${c.missed} missed` : '',
           ]
             .filter(Boolean)
             .join(', '),
@@ -193,7 +208,11 @@ function RunItem({
     ? ''
     : m.fallback
       ? "The AI that proposes further steps was unavailable, so only Rawi's rules ran."
-      : `The AI proposed ${m.proposed} further ${m.proposed === 1 ? 'step' : 'steps'} and Rawi accepted ${m.accepted}${m.costMicros ? `, for ${usd(m.costMicros)}` : ''}.`;
+      : m.proposed === 0
+        ? `The AI looked and proposed no further steps${m.costMicros ? `, for ${usd(m.costMicros)}` : ''}.`
+        : `The AI proposed ${m.proposed} further ${m.proposed === 1 ? 'step' : 'steps'} and Rawi accepted ${m.accepted}${m.costMicros ? `, for ${usd(m.costMicros)}` : ''}.`;
+  // Why nothing was done: what the rules found no need for, the steps that had nothing to do, and the AI's part.
+  const why = [...(run.observation?.notes ?? []), ...run.actions.map(a => a.outcome), model].filter(Boolean);
   return (
     <li className={cn('relative flex gap-snug', quiet ? 'pb-base' : 'pb-gutter')}>
       {!last && <span aria-hidden className="bg-border absolute top-4 bottom-0 left-[5px] w-px" />}
@@ -205,12 +224,19 @@ function RunItem({
         )}
       />
       <div className="flex min-w-0 flex-1 flex-col gap-tight">
-        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm" title={quiet ? looked : undefined}>
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
           {quiet ? (
-            <span className="text-muted-foreground">
-              {when(run.startedAt, timeZone)} · {TRIGGER[run.trigger]} ·{' '}
-              {run.state === 'failed' ? 'Did not finish' : 'Nothing to do'}
-            </span>
+            <>
+              <span className="text-muted-foreground">
+                {when(run.startedAt, timeZone)} · {TRIGGER[run.trigger]} ·{' '}
+                {run.state === 'failed' ? 'Did not finish' : 'Nothing to do'}
+              </span>
+              {!explained && (looked || why.length > 0) && (
+                <Button variant="link" size="sm" className="h-auto p-0" onClick={() => setExplained(true)}>
+                  Why
+                </Button>
+              )}
+            </>
           ) : (
             <>
               <span className="font-medium">{when(run.startedAt, timeZone)}</span>
@@ -233,8 +259,14 @@ function RunItem({
             {run.summary}
           </p>
         )}
-        {looked && !quiet && <p className="text-muted-foreground text-sm">{looked}</p>}
+        {looked && (!quiet || explained) && <p className="text-muted-foreground text-sm">{looked}</p>}
         {model && !quiet && <p className="text-muted-foreground text-sm">{model}</p>}
+        {quiet && explained && why.length > 0 && (
+          <p className="text-muted-foreground text-sm">
+            <span className="text-foreground">Why nothing was done: </span>
+            {why.join(' ')}
+          </p>
+        )}
         {shown.length > 0 && (
           <ul className="bg-card divide-y rounded-lg border shadow-raised">
             {shown.map(a => (
@@ -366,6 +398,7 @@ function Goals({
   );
 }
 const daysLeft = (n: number) => (n === 0 ? 'Today' : n === 1 ? 'Tomorrow' : n < 0 ? 'Passed' : `In ${n} days`);
+const daysText = (n: number) => (n === 0 ? 'today' : n === 1 ? 'tomorrow' : n < 0 ? 'passed' : `in ${n} days`);
 
 function GoalForm({ planner, onDone }: { planner: PlannerView; onDone: () => void }) {
   const save = useSave();

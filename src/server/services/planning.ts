@@ -1,7 +1,7 @@
 import { and, asc, desc, eq, inArray, isNull, ne, sql } from 'drizzle-orm';
 import type { z } from 'zod';
 import type { Attempt, StudyMaterial, StudyTopic } from '../../shared/domain/types';
-import { planWeek, replacedByPlan, addDays, sessionTarget } from '../../shared/domain/planner';
+import { planWeek, replacedByPlan, addDays, sessionTarget, weekFit } from '../../shared/domain/planner';
 import { deriveAllEvidence, recurringMistakes, buildPlan } from '../../shared/domain/progress';
 import { reviewsFrom, topicMasteryFrom, topicMasteryReads } from './questions/results';
 import { reads, type Rows, type Select } from '../db/reads';
@@ -33,12 +33,15 @@ import {
   preferences,
   tutorSessions,
   itemResults,
+  blocks,
 } from '../db/schema';
 import { operation } from './learning';
 import { hash, validateTopics } from './materials';
 import { usableStatus } from '../../shared/contracts/document';
 import { getCourse } from './workspace';
 import { isDated } from '../../shared/domain/types';
+import { blockMarkdown } from '../../shared/domain/document-text';
+import type { BlockBody } from '../../shared/contracts/document';
 import { conflict, notFound, ApiError } from '../errors';
 import type { ReadDb, SocketDb, Transaction } from '../db/client';
 
@@ -151,6 +154,16 @@ export async function planningWith<E extends Record<string, Select>>(
       .from(tutorSessions)
       .where(eq(tutorSessions.workspaceId, workspaceId)),
     checkIns: db.select().from(checkIns).where(eq(checkIns.workspaceId, workspaceId)),
+    // The syllabus passages assessments were read from, for the length they state.
+    citedBlocks: db
+      .select({ id: blocks.id, type: blocks.type, content: blocks.content })
+      .from(blocks)
+      .where(
+        and(
+          eq(blocks.workspaceId, workspaceId),
+          sql`${blocks.id} in (select jsonb_array_elements_text(${assessments.source}->'blockIds')::uuid from ${assessments} where ${assessments.workspaceId} = ${workspaceId} and ${assessments.source} is not null)`,
+        ),
+      ),
   };
   // Planning needs to know which materials are readable, never their text.
   const learning = {
@@ -195,6 +208,16 @@ export async function planningWith<E extends Record<string, Select>>(
     ? topicMasteryFrom(unprefixed('mastery', all) as Rows<ReturnType<typeof topicMasteryReads>>, timezone)
     : [];
   const topicData: StudyTopic[] = r.topics;
+  const blockText = new Map(r.citedBlocks.map(b => [b.id, blockMarkdown(b as BlockBody)]));
+  const statedMinutes: Record<string, number> = {};
+  for (const a of r.assessments) {
+    if (a.content.durationMinutes || !a.source) continue;
+    const stated = lengthStated(
+      a.content.title,
+      a.source.blockIds.flatMap(id => blockText.get(id) ?? []),
+    );
+    if (stated) statedMinutes[a.id] = stated;
+  }
   const data = {
     revision: planner.revision,
     availability: planner.availability,
@@ -202,6 +225,7 @@ export async function planningWith<E extends Record<string, Select>>(
     courses: r.courses.map(c => ({ ...c, createdAt: c.createdAt.toISOString() })),
     topics: topicData,
     assessments: r.assessments.map(a => ({ ...a.content, revision: a.revision, source: a.source })),
+    statedMinutes,
     sessions: sessionRows.map(a => ({ ...a.content, revision: a.revision })),
     checkIns: r.checkIns.map(c => c.content),
     questions: [
@@ -214,6 +238,43 @@ export async function planningWith<E extends Record<string, Select>>(
     mastery,
   };
   return { data, prefs, extra: unprefixed('extra', all) as Rows<E> };
+}
+/** Words in assessment titles that do not tell one assessment from another. */
+const GENERIC = new Set([
+  'exam',
+  'examination',
+  'test',
+  'quiz',
+  'paper',
+  'assessment',
+  'assignment',
+  'essay',
+  'project',
+  'report',
+  'presentation',
+  'the',
+  'and',
+  'for',
+]);
+const NUMBER_WORDS: Record<string, number> = { one: 1, two: 2, three: 3, four: 4 };
+const LENGTH = /\b(\d{1,3}(?:\.\d+)?|one|two|three|four)[\s-]*(hours?|hrs?|minutes?|mins?)\b/gi;
+/**
+ * The length a syllabus states for an assessment, in minutes, from the passages it was read from,
+ * such as "a 60 minute closed-book paper". When the title has a word of its own, such as
+ * "midterm", only sentences with that word count. Two different lengths count as none.
+ */
+export function lengthStated(title: string, texts: string[]): number | undefined {
+  const own = (title.toLowerCase().match(/[a-z]{3,}/g) ?? []).filter(w => !GENERIC.has(w));
+  const sentences = texts.flatMap(t => t.split(/(?<=[.!?])\s+|\n+/));
+  const about = own.length ? sentences.filter(s => own.some(w => new RegExp(`\\b${w}`, 'i').test(s))) : sentences;
+  const found = new Set<number>();
+  for (const s of about)
+    for (const m of s.matchAll(LENGTH)) {
+      const n = NUMBER_WORDS[m[1]!.toLowerCase()] ?? Number(m[1]);
+      const minutes = Math.round(/^h/i.test(m[2]!) ? n * 60 : n);
+      if (minutes >= 5 && minutes <= 600) found.add(minutes);
+    }
+  return found.size === 1 ? [...found][0] : undefined;
 }
 /** Prefix each key so reads from different places can share one round trip. */
 function prefixed(prefix: string, queries: Record<string, Select>) {
@@ -253,6 +314,7 @@ export async function plannerView(db: SocketDb, workspaceId: string) {
     courses: data.courses,
     topics: data.topics,
     assessments: data.assessments,
+    statedMinutes: data.statedMinutes,
     sessions: data.sessions,
     checkIns: data.checkIns,
     today: zonedParts(new Date(), data.timezone).date,
@@ -376,6 +438,15 @@ export async function propose(db: SocketDb, workspaceId: string, input: z.infer<
     return row!;
   });
 }
+/** How the sessions still to come in a week compare with a plan made now, for the study agent. */
+export async function weekFitNow(db: Db, workspaceId: string, weekStart: string, now = new Date()) {
+  const data = await planningData(db, workspaceId);
+  const parts = zonedParts(now, data.timezone);
+  return weekFit(
+    { ...data, assessments: data.assessments.filter(isDated), today: parts.date, weekStart },
+    { nowMinutes: parts.minutes },
+  );
+}
 export async function applyProposal(db: SocketDb, workspaceId: string, id: string, operationId: string) {
   return operation(db, workspaceId, operationId, { action: 'apply-plan', id }, async tx => {
     const [row] = await tx
@@ -389,6 +460,9 @@ export async function applyProposal(db: SocketDb, workspaceId: string, id: strin
     if (zonedParts(row.createdAt, data.timezone).date !== today)
       throw new ApiError(409, 'proposal_expired', 'Review a new proposal for today.');
     const removed = replacedByPlan(data.sessions, row.proposal, today);
+    // A proposal that adds and replaces nothing changes nothing, so the planner's revision stands.
+    if (!removed.length && !row.proposal.sessions.length)
+      return { applied: false, removed: 0, revision: data.revision };
     if (removed.length)
       await tx.delete(plannedSessions).where(
         and(
@@ -410,7 +484,7 @@ export async function applyProposal(db: SocketDb, workspaceId: string, id: strin
         })),
       );
     await bumpPlanner(tx, workspaceId);
-    return { applied: true, revision: data.revision + 1 };
+    return { applied: true, removed: removed.length, revision: data.revision + 1 };
   });
 }
 /**

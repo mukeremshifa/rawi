@@ -47,10 +47,11 @@ import {
  *   2. Work out what needs doing, and how urgently. Assessment proximity is
  *      the dominant term: a quiz in five days outranks a final in six weeks,
  *      weighted by the assessment's share of the grade and by how thin the
- *      evidence is.
- *   3. Place the highest-priority work into the earliest slot that fits it and
- *      that falls *before its deadline*, respecting the student's preferred
- *      session length.
+ *      evidence is. Once the next assessment is two weeks away or less, the
+ *      week leans toward it: its new and shaky topics get a second session.
+ *   3. Take the highest-priority work that fits *before its deadline*, in the
+ *      student's preferred session length, then lay it out in study order:
+ *      the next assessment's topics first, in course order, then the rest.
  *   4. Anything that does not fit is *reported*, with the reason it did not
  *      fit, rather than dropped or quietly moved past its deadline.
  *
@@ -315,7 +316,27 @@ interface Candidate {
   key: string;
   /** A topic with nothing to study yet. Reported, never booked into study time. */
   setup?: boolean;
+  /**
+   * Where it falls in study order: the next assessment's topics (0), its rehearsal (1), then the
+   * rest (2), each in course order, learning before practice.
+   */
+  order: [group: number, position: number, step: number];
 }
+
+/** How close the next assessment must be before the week leans toward its topics. */
+export const FOCUS_DAYS = 14;
+/** Learning comes before practice, and practice before review, on the same topic. */
+const STEP: Partial<Record<SessionActivity, number>> = { tutor: 0, read: 1, practice: 2, flashcards: 3, review: 3 };
+
+/** The next dated assessment of a course, when it is close enough for the week to lean toward it. */
+export function focusOf(upcoming: DatedAssessment[], today: string): DatedAssessment | undefined {
+  const next = upcoming[0];
+  return next && daysBetweenDates(today, next.date) <= FOCUS_DAYS ? next : undefined;
+}
+/** Whether an assessment covers a topic. One with no recorded topics covers the whole course. */
+export const covers = (a: { topicIds: string[] }, topicId: string) =>
+  a.topicIds.length === 0 || a.topicIds.includes(topicId);
+const inDaysText = (n: number) => (n === 0 ? 'today' : n === 1 ? 'tomorrow' : `in ${n} days`);
 
 export interface PlanInputs {
   timezone?: string;
@@ -336,6 +357,8 @@ export interface PlanInputs {
   due: ReviewDue[];
   /** Each topic's mastery, from marked answers on its sections. A topic left out has not been checked. */
   mastery: TopicMastery[];
+  /** Minutes the syllabus says an assessment lasts, by assessment id, for one with no length recorded. */
+  statedMinutes?: Record<string, number>;
   weekStart: string;
   today: string;
 }
@@ -381,37 +404,46 @@ export const MASTERY_REASON: Record<MasteryLevel, string> = {
   secure: 'This reads as secure, and a short check keeps it so.',
 };
 
+/**
+ * A course's assessments still worth preparing for in a week, nearest first.
+ *
+ * An assessment is only worth preparing for if there is still schedulable
+ * time before it. The planner may be looking at a future week, in which case
+ * "has it happened yet" has to be asked of *that* week's first plannable day
+ * rather than of today: planning three weeks ahead must not propose revision
+ * for a quiz that will be long over by then.
+ */
+function upcomingFor(assessments: DatedAssessment[], courseId: string, monday: string, today: string) {
+  const firstPlannable = weekDates(monday).find(d => d >= today);
+  if (!firstPlannable) return [];
+  return assessments
+    .filter(a => a.courseId === courseId && preparationCutoff(a).date >= firstPlannable)
+    .sort((a, b) => a.date.localeCompare(b.date));
+}
+
 function candidates(input: PlanInputs): Candidate[] {
   const { courses, topics, assessments, today } = input;
   const out: Candidate[] = [];
   const active = courses.filter(c => !c.archived);
   const sessionMinutes = input.availability.sessionMinutes || 45;
 
-  /*
-   * An assessment is only worth preparing for if there is still schedulable
-   * time before it. The planner may be looking at a future week, in which case
-   * "has it happened yet" has to be asked of *that* week's first plannable day
-   * rather than of today: planning three weeks ahead must not propose revision
-   * for a quiz that will be long over by then.
-   */
-  const firstPlannable = weekDates(input.weekStart).find(d => d >= today);
-
-  const stillAhead = (a: DatedAssessment) => {
-    if (!firstPlannable) return false;
-    const cutoff = preparationCutoff(a);
-    return cutoff.date >= firstPlannable;
-  };
-
   for (const course of active) {
-    const courseTopics = topics.filter(t => t.courseId === course.id);
+    const courseTopics = topics.filter(t => t.courseId === course.id).sort((a, b) => a.order - b.order);
     /* Scoped per course, so one subject's content can never make another
        subject's topic look practisable. */
     const courseMaterials = input.materials.filter(m => m.courseId === course.id);
-    const upcoming = assessments
-      .filter(a => a.courseId === course.id && stillAhead(a))
-      .sort((a, b) => a.date.localeCompare(b.date));
+    const upcoming = upcomingFor(assessments, course.id, input.weekStart, today);
 
-    for (const topic of courseTopics) {
+    /*
+     * The week leans toward the next assessment once it is two weeks away or less. Its topics come
+     * first, and a new or shaky one gets a second session: practice after learning it, or the
+     * tutor going over a missed question before practising again. Other topics still get their
+     * session, after that work, and say why they come later.
+     */
+    const focus = focusOf(upcoming, today);
+    const focusDays = focus ? daysBetweenDates(today, focus.date) : 0;
+
+    for (const [position, topic] of courseTopics.entries()) {
       /* What the student has shown on the topic, from marked answers: unaided
          practice and tutor checks count, as they do for reviews. Exam evidence
          is a separate measure, shown on the progress pages. */
@@ -443,6 +475,9 @@ function candidates(input: PlanInputs): Candidate[] {
       const preferred: SessionActivity = level === 'not-checked' ? 'tutor' : 'practice';
       const activity = bestActivity(preferred, capabilities);
 
+      const inFocus = !!focus && covers(focus, topic.id);
+      const group = inFocus ? 0 : 2;
+
       if (!activity) {
         out.push({
           courseId: course.id,
@@ -454,15 +489,17 @@ function candidates(input: PlanInputs): Candidate[] {
           weight: Math.max(1, weight - 40),
           key: `gen-${course.id}-setup-${topic.id}`,
           setup: true,
+          order: [group, position, 0],
         });
         continue;
       }
 
-      const assessmentClause = covering
-        ? ` ${covering.title} is ${
-            daysAway === 0 ? 'today' : daysAway === 1 ? 'tomorrow' : `in ${daysAway} days`
-          } and covers it.`
-        : '';
+      const assessmentClause = covering ? ` ${covering.title} is ${inDaysText(daysAway)} and covers it.` : '';
+      /* Why a topic the next assessment does not cover comes later in the week. */
+      const laterClause =
+        focus && !inFocus
+          ? ` ${focus.title} ${inDaysText(focusDays)} does not cover it, so it comes after the work for ${focus.title}.`
+          : '';
 
       const evidenceClause = MASTERY_REASON[level];
 
@@ -473,6 +510,9 @@ function candidates(input: PlanInputs): Candidate[] {
       const readingMaterial =
         activity === 'read' ? courseMaterials.find(m => m.topicIds.includes(topic.id)) : undefined;
 
+      const preparing = covering
+        ? { assessmentId: covering.id, cutoff: preparationCutoff(covering), cutoffTitle: covering.title }
+        : {};
       out.push({
         courseId: course.id,
         topicIds: [topic.id],
@@ -490,17 +530,40 @@ function candidates(input: PlanInputs): Candidate[] {
         minutes: sessionMinutes,
         reason: `${evidenceClause}${assessmentClause}${substitutionNote(preferred, activity)}${
           activity === 'tutor' && !capabilities.read ? GENERAL_TUTOR_NOTE : ''
-        }`,
+        }${laterClause}`,
         weight,
-        ...(covering
-          ? {
-              assessmentId: covering.id,
-              cutoff: preparationCutoff(covering),
-              cutoffTitle: covering.title,
-            }
-          : {}),
+        ...preparing,
         key: `gen-${course.id}-${topic.id}-${activity}`,
+        order: [group, position, STEP[activity] ?? 2],
       });
+
+      /* The second session on a new or shaky topic of the next assessment. It ranks below every
+         first session on that assessment's topics, so a short week drops it before them. */
+      const second: SessionActivity | null = !inFocus
+        ? null
+        : level === 'not-checked' && activity === 'tutor' && bestActivity('practice', capabilities) === 'practice'
+          ? 'practice'
+          : level === 'shaky' && activity === 'practice'
+            ? 'tutor'
+            : null;
+      if (second)
+        out.push({
+          courseId: course.id,
+          topicIds: [topic.id],
+          title: `${second === 'tutor' ? 'Go over' : 'Practise'} ${topic.title}`,
+          activity: second,
+          minutes: sessionMinutes,
+          reason:
+            second === 'practice'
+              ? `Practice after learning it shows whether it holds.${assessmentClause}`
+              : `You missed a question here, so the tutor goes over it before you practise again.${assessmentClause}${
+                  capabilities.read ? '' : GENERAL_TUTOR_NOTE
+                }`,
+          weight: weight - 8,
+          ...preparing,
+          key: `gen-${course.id}-${topic.id}-${second}`,
+          order: [group, position, STEP[second] ?? 2],
+        });
     }
 
     /* Reviews that have come due are their own, shorter, kind of work. */
@@ -523,6 +586,7 @@ function candidates(input: PlanInputs): Candidate[] {
         reason: `${reviewReason(review.daysSince)}${substitutionNote('flashcards', activity)}`,
         weight: 30 + Math.min(review.daysSince, 10),
         key: `gen-${course.id}-review-${topic.id}`,
+        order: [focus && covers(focus, topic.id) ? 0 : 2, courseTopics.indexOf(topic), STEP.review!],
       });
     }
 
@@ -538,13 +602,15 @@ function candidates(input: PlanInputs): Candidate[] {
           topicIds: soon.topicIds,
           title: `Timed rehearsal for ${soon.title}`,
           activity: 'exam',
-          minutes: Math.min(soon.durationMinutes ?? sessionMinutes, 60),
+          minutes: Math.min(soon.durationMinutes ?? input.statedMinutes?.[soon.id] ?? sessionMinutes, 60),
           reason: `${soon.title} is ${daysAway <= 1 ? 'imminent' : `in ${daysAway} days`}. Working under time is a separate skill from knowing the material.`,
           weight: 40 + urgency(daysAway) / 2,
           assessmentId: soon.id,
           cutoff: preparationCutoff(soon),
           cutoffTitle: soon.title,
           key: `gen-${course.id}-rehearse-${soon.id}`,
+          /* After the topics it rehearses. */
+          order: [soon === focus ? 1 : 2, courseTopics.length, 4],
         });
       }
     }
@@ -634,7 +700,9 @@ export function planWeek(input: PlanInputs, options: PlanOptions = {}): PlanProp
   /* Work already standing this week does not need proposing again. */
   const alreadyCovered = new Set(standing.flatMap(s => s.topicIds.map(t => `${s.activity}:${t}`)));
 
-  const placed: PlannedSession[] = [];
+  let placed: PlannedSession[] = [];
+  /** The candidate behind each placed session, in the same order. */
+  const chosen: Candidate[] = [];
   const unscheduled: UnscheduledWork[] = [];
   const notes: string[] = [];
 
@@ -685,7 +753,9 @@ export function planWeek(input: PlanInputs, options: PlanOptions = {}): PlanProp
    * per day, which gives every course its share of the week. Work held back only
    * by that rule gets a second pass over the time still free, on the days where
    * its course has the fewest sessions. A hard cap alone left free evenings empty
-   * for a student with one course while work was reported as not fitting.
+   * for a student with one course while work was reported as not fitting. Work
+   * for a course's next assessment, two weeks away or less, is exempt: holding it
+   * back gave courses with nothing coming up the slots it needed.
    */
   const perCoursePerDay = new Map<string, number>();
   const deferred: Candidate[] = [];
@@ -746,7 +816,9 @@ export function planWeek(input: PlanInputs, options: PlanOptions = {}): PlanProp
 
       for (const date of [...eligibleDates].sort((a, b) => load(a) - load(b) || a.localeCompare(b))) {
         const dayKey = `${candidate.courseId}:${date}`;
-        if (capped && load(date) >= 1) {
+        /* Work for the next assessment is not held back for other courses' share: the week leans
+           toward it, and the study order spreads it over the days. */
+        if (capped && load(date) >= 1 && candidate.order[0] > 1) {
           hitDayCap = true;
           continue;
         }
@@ -768,6 +840,7 @@ export function planWeek(input: PlanInputs, options: PlanOptions = {}): PlanProp
           continue;
         }
 
+        chosen.push(candidate);
         placed.push({
           id: `${candidate.key}-${date}`,
           courseId: candidate.courseId,
@@ -813,6 +886,15 @@ export function planWeek(input: PlanInputs, options: PlanOptions = {}): PlanProp
         decline(`No free block of ${candidate.minutes} minutes remains in this week.`);
       }
     }
+
+  /* What was chosen, laid out again in the order it is studied. */
+  const studyDays = plannableDates.filter(d =>
+    freeSlots(availability, d, standing, blocked).some(s => s.endMinutes - s.startMinutes >= shortest),
+  );
+  placed =
+    inStudyOrder(chosen, placed, studyDays, (date, extra) =>
+      freeSlots(availability, date, [...standing, ...extra], blocked),
+    ) ?? placed;
 
   const unfit = unscheduled.length - setup.length;
   if (minutesAvailable === 0) {
@@ -874,6 +956,57 @@ export function planWeek(input: PlanInputs, options: PlanOptions = {}): PlanProp
   };
 }
 
+const byOrder = (a: Candidate['order'], b: Candidate['order']) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2];
+
+/**
+ * When, in study order.
+ *
+ * Placement decides what fits: by priority, inside the budget, before each deadline. It also
+ * places by priority, which on its own puts week 5 before week 2 whenever week 5 ranks higher, and
+ * fills one time of day across the week before the next. So the work it chose is laid out again
+ * in the order a student studies it: the next assessment's topics first in course order, learning
+ * before practice, then its rehearsal, then the rest of the course in course order. Each course's
+ * sessions are spread evenly over the days with room, and one that cannot go on its day takes the
+ * next day with room, or else an earlier one. Should anything not fit this way, the placement by
+ * priority stands, so this never costs a session.
+ */
+function inStudyOrder(
+  chosen: Candidate[],
+  placed: PlannedSession[],
+  days: string[],
+  free: (date: string, extra: PlannedSession[]) => FreeSlot[],
+): PlannedSession[] | null {
+  const out: PlannedSession[] = [];
+  /* Courses in the order their first work was chosen, which is by priority, so the course with
+     the most pressing work takes the earlier times of each day. */
+  const byCourse = new Map<string, number[]>();
+  chosen.forEach((c, i) => byCourse.set(c.courseId, [...(byCourse.get(c.courseId) ?? []), i]));
+  for (const indices of byCourse.values()) {
+    const work = [...indices].sort((a, b) => byOrder(chosen[a]!.order, chosen[b]!.order));
+    /* The day of the course's latest session so far, so a later step never lands before it unless no later day has room. */
+    let reached = 0;
+    for (const [k, i] of work.entries()) {
+      const c = chosen[i]!;
+      const target = Math.max(reached, Math.floor((k * days.length) / work.length));
+      let session: PlannedSession | undefined;
+      for (const date of [...days.slice(target), ...days.slice(0, target).reverse()]) {
+        if (c.cutoff && date > c.cutoff.date) continue;
+        const latestEnd = c.cutoff && date === c.cutoff.date ? c.cutoff.minutes : Number.POSITIVE_INFINITY;
+        const slot = free(date, out).find(
+          s => s.endMinutes - s.startMinutes >= c.minutes && s.startMinutes + c.minutes <= latestEnd,
+        );
+        if (!slot) continue;
+        session = { ...placed[i]!, id: `${c.key}-${date}`, date, startMinutes: slot.startMinutes };
+        reached = Math.max(reached, days.indexOf(date));
+        break;
+      }
+      if (!session) return null;
+      out.push(session);
+    }
+  }
+  return out.sort((a, b) => a.date.localeCompare(b.date) || a.startMinutes - b.startMinutes);
+}
+
 /**
  * What a generated session opens.
  *
@@ -922,4 +1055,71 @@ export function replacedByPlan(sessions: PlannedSession[], proposal: PlanProposa
       s.status === 'planned' &&
       !kept.has(s.id),
   );
+}
+
+/* ── Whether the week still fits ──────────────────────────────────────── */
+
+export interface WeekFit {
+  /**
+   * Each course whose next assessment is two weeks away or less: of the sessions still to come
+   * this week, how many prepare for it now and how many would in a plan made now.
+   */
+  focus: {
+    courseId: string;
+    assessmentId: string;
+    title: string;
+    date: string;
+    /** Sessions still to come this week in the course. */
+    left: number;
+    planned: number;
+    proposed: number;
+  }[];
+  /** Rehearsals Rawi planned that a plan made now would not, such as one for an essay. */
+  stale: string[];
+}
+
+/**
+ * Whether the sessions still to come in a week fit what the planner would propose now.
+ *
+ * A plan is made once and the course moves on: an assessment gets a date, a syllabus is read, the
+ * rules change. The study agent asks this to decide whether to plan the week again. It compares
+ * counts rather than every session, so a plan that differs only in which evening holds what is
+ * left alone.
+ */
+export function weekFit(input: PlanInputs, options: PlanOptions = {}): WeekFit {
+  const proposal = planWeek(input, options);
+  const nowMinutes = options.nowMinutes ?? currentMinutes();
+  const dates = weekDates(input.weekStart);
+  const ahead = (s: PlannedSession) =>
+    dates.includes(s.date) &&
+    s.status === 'planned' &&
+    (s.date > input.today || (s.date === input.today && s.startMinutes >= nowMinutes));
+  const current = input.sessions.filter(ahead);
+  const kept = new Set(proposal.keptSessionIds);
+  const fresh = [...current.filter(s => kept.has(s.id)), ...proposal.sessions];
+  const focus: WeekFit['focus'] = [];
+  for (const course of input.courses.filter(c => !c.archived)) {
+    const next = focusOf(upcomingFor(input.assessments, course.id, input.weekStart, input.today), input.today);
+    if (!next) continue;
+    const prepares = (s: PlannedSession) =>
+      s.courseId === course.id && (s.assessmentId === next.id || s.topicIds.some(t => covers(next, t)));
+    focus.push({
+      courseId: course.id,
+      assessmentId: next.id,
+      title: next.title,
+      date: next.date,
+      left: current.filter(s => s.courseId === course.id).length,
+      planned: current.filter(prepares).length,
+      proposed: fresh.filter(prepares).length,
+    });
+  }
+  const stale = replacedByPlan(input.sessions, proposal, input.today)
+    .filter(
+      s =>
+        ahead(s) &&
+        s.activity === 'exam' &&
+        !proposal.sessions.some(p => p.activity === 'exam' && p.assessmentId === s.assessmentId),
+    )
+    .map(s => s.title);
+  return { focus, stale };
 }

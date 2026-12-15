@@ -66,11 +66,24 @@ const newSection = (n: number): Section => ({
   count: 5,
   minutes: 15,
 });
-const blank = (): Config => ({
-  name: '',
-  sections: [newSection(1)],
+type Assessment = PlannerView['assessments'][number];
+/** A paper of questions can rehearse it. An essay or a presentation is prepared in its own steps. */
+const rehearsable = (a: Assessment) => a.type !== 'essay' && a.type !== 'presentation';
+/** How long an assessment lasts: the length recorded for it, else the one its syllabus states. */
+const lengthOf = (a: Assessment, planner: PlannerView | undefined) => a.durationMinutes ?? planner?.statedMinutes[a.id];
+/** What a new rehearsal takes from the assessment it rehearses: its name, length and topics. */
+const fillFrom = (a: Assessment, planner: PlannerView | undefined) => ({
+  name: `${a.title} rehearsal`,
+  totalMinutes: lengthOf(a, planner) ?? DEFAULT_MINUTES,
+  topicIds: a.topicIds,
+});
+type Fill = ReturnType<typeof fillFrom>;
+const DEFAULT_MINUTES = 30;
+const blank = (fill: Fill): Config => ({
+  name: fill.name,
+  sections: [{ ...newSection(1), topicIds: fill.topicIds }],
   timing: 'overall',
-  totalMinutes: 30,
+  totalMinutes: fill.totalMinutes,
   extraTimePercent: 0,
   book: 'closed',
   allowedMaterialIds: [],
@@ -93,11 +106,27 @@ export function Exams() {
   const library = useApiPages<SavedExam, 'exams'>(`/v1/courses/${id}/exams?limit=100`, 'exams');
   const planner = useApi<PlannerView>('/v1/planner');
   const today = planner.data?.today ?? '';
-  const nextAssessment = planner.data?.assessments
-    .filter(a => a.courseId === id && a.date && a.date >= today)
-    .sort((a, b) => a.date!.localeCompare(b.date!))[0];
+  const coming =
+    planner.data?.assessments
+      .filter(a => a.courseId === id && a.date && a.date >= today)
+      .sort((a, b) => a.date!.localeCompare(b.date!)) ?? [];
+  const nextAssessment = coming[0];
+  /*
+   * A new rehearsal rehearses the assessment its planned session prepares for, else the next one a
+   * paper can rehearse, and starts with that assessment's name, length and topics.
+   */
+  const plannedFor = planner.data?.sessions.find(s => s.id === planned)?.assessmentId;
+  const target =
+    planner.data?.assessments.find(a => a.id === plannedFor && a.courseId === id) ?? coming.find(rehearsable);
+  const courseName = planner.data?.courses.find(c => c.id === id)?.name;
+  const fresh = (): { config: Config; fill: Fill } => {
+    const fill = target
+      ? fillFrom(target, planner.data)
+      : { name: courseName ? `${courseName} rehearsal` : 'Rehearsal', totalMinutes: DEFAULT_MINUTES, topicIds: [] };
+    return { config: { ...blank(fill), ...(target ? { assessmentIds: [target.id] } : {}) }, fill };
+  };
   const save = useSave();
-  const [editing, setEditing] = useState<Config | null>(null);
+  const [editing, setEditing] = useState<{ config: Config; fill: Fill | null } | null>(null);
   const [renaming, setRenaming] = useState<SavedExam | null>(null);
   const rows = library.items?.filter(e => e.archived === (status === 'true')) ?? [];
   const patch = (e: SavedExam, change: { name?: string; archived?: boolean }, done?: () => void) =>
@@ -155,7 +184,7 @@ export function Exams() {
         title="Exams"
         description="Timed rehearsals with no feedback until you submit the whole paper."
         actions={
-          <Button size="lg" disabled={archived} onClick={() => setEditing(blank())}>
+          <Button size="lg" disabled={archived || planner.isPending} onClick={() => setEditing(fresh())}>
             <PlusIcon />
             New rehearsal
           </Button>
@@ -211,7 +240,11 @@ export function Exams() {
             }
             action={
               status === 'false' ? (
-                <Button variant="secondary" disabled={archived} onClick={() => setEditing(blank())}>
+                <Button
+                  variant="secondary"
+                  disabled={archived || planner.isPending}
+                  onClick={() => setEditing(fresh())}
+                >
                   <PlusIcon />
                   New rehearsal
                 </Button>
@@ -238,7 +271,7 @@ export function Exams() {
                         <PencilIcon />
                         Rename
                       </DropdownMenuItem>
-                      <DropdownMenuItem onSelect={() => setEditing(copyOf(e))}>
+                      <DropdownMenuItem onSelect={() => setEditing({ config: copyOf(e), fill: null })}>
                         <CopyIcon />
                         New rehearsal from this
                       </DropdownMenuItem>
@@ -280,7 +313,9 @@ export function Exams() {
           </p>
         )}
       </div>
-      {editing && <RehearsalSheet courseId={id} initial={editing} onClose={() => setEditing(null)} />}
+      {editing && (
+        <RehearsalSheet courseId={id} initial={editing.config} fill={editing.fill} onClose={() => setEditing(null)} />
+      )}
       <RenameDialog
         exam={renaming}
         busy={save.busy}
@@ -355,17 +390,58 @@ function RenameForm({
   );
 }
 
-/** New rehearsal: paper settings first, then its sections. */
-function RehearsalSheet({ courseId, initial, onClose }: { courseId: string; initial: Config; onClose: () => void }) {
+/**
+ * New rehearsal: paper settings first, then its sections. A new one starts from the assessment it
+ * rehearses, and linking another assessment refills the name, length and topics the student has
+ * not changed. A copy of a saved rehearsal keeps its own.
+ */
+function RehearsalSheet({
+  courseId,
+  initial,
+  fill,
+  onClose,
+}: {
+  courseId: string;
+  initial: Config;
+  fill: Fill | null;
+  onClose: () => void;
+}) {
   const outline = useApi<CourseDetail>(`/v1/courses/${courseId}/topics`);
   const planner = useApi<PlannerView>('/v1/planner');
   const materials = useApiAll<Material>(`/v1/courses/${courseId}/materials?limit=50`, 'materials');
   const [config, setConfig] = useState<Config>(initial);
+  /** What was last filled in from an assessment, so a later link only replaces what is unchanged. */
+  const [filled, setFilled] = useState<Fill | null>(fill);
   const [body, setBody] = useState<z.infer<typeof createExamInput> | null>(null);
   const [invalid, setInvalid] = useState('');
   const save = useSave();
-  const allow = useUnsentGuard(!!config.name || !!body);
+  const allow = useUnsentGuard(JSON.stringify(config) !== JSON.stringify(initial) || !!body);
   const set = (patch: Partial<Config>) => setConfig(c => ({ ...c, ...patch }));
+  const assessments = planner.data?.assessments.filter(a => a.courseId === courseId) ?? [];
+  const link = (assessmentIds: string[]) => {
+    const added = assessments.find(a => a.id === assessmentIds.find(x => !config.assessmentIds?.includes(x)));
+    if (!filled || !added || assessmentIds.length !== 1) return set({ assessmentIds });
+    const next = fillFrom(added, planner.data);
+    const sameTopics = (a: string[], b: string[]) => a.length === b.length && a.every(t => b.includes(t));
+    setConfig(c => ({
+      ...c,
+      assessmentIds,
+      name: c.name === filled.name ? next.name : c.name,
+      totalMinutes: c.totalMinutes === filled.totalMinutes ? next.totalMinutes : c.totalMinutes,
+      sections:
+        c.sections.length === 1 && sameTopics(c.sections[0]!.topicIds, filled.topicIds)
+          ? [{ ...c.sections[0]!, topicIds: next.topicIds }]
+          : c.sections,
+    }));
+    setFilled(next);
+  };
+  /* Where the paper's length came from, when it is the linked assessment's. */
+  const linked = assessments.find(a => a.id === config.assessmentIds?.[0]);
+  const length = linked && lengthOf(linked, planner.data);
+  const lengthNote =
+    linked && length && config.totalMinutes === length
+      ? `${linked.title} lasts ${length} minutes${linked.durationMinutes ? '' : ', as the syllabus states'}.`
+      : undefined;
   const setSection = (index: number, patch: Partial<Section>) =>
     setConfig(c => ({ ...c, sections: c.sections.map((s, i) => (i === index ? { ...s, ...patch } : s)) }));
   const topics = outline.data?.topics.map(t => ({ value: t.id, label: t.title })) ?? [];
@@ -411,13 +487,7 @@ function RehearsalSheet({ courseId, initial, onClose }: { courseId: string; init
         <SheetBody>
           <fieldset disabled={locked} className="flex flex-col gap-base">
             <Field label="Name" required>
-              <Input
-                maxLength={200}
-                value={config.name}
-                onChange={e => set({ name: e.target.value })}
-                placeholder="Midterm rehearsal"
-                autoFocus
-              />
+              <Input maxLength={200} value={config.name} onChange={e => set({ name: e.target.value })} autoFocus />
             </Field>
             <Field label="Timing">
               <RadioCards
@@ -438,7 +508,7 @@ function RehearsalSheet({ courseId, initial, onClose }: { courseId: string; init
             </Field>
             <div className="grid gap-base sm:grid-cols-2">
               {config.timing === 'overall' && (
-                <Field label="Paper length">
+                <Field label="Paper length" description={lengthNote}>
                   <NumberField
                     value={config.totalMinutes}
                     onValueChange={v => set({ totalMinutes: v ?? 0 })}
@@ -510,16 +580,14 @@ function RehearsalSheet({ courseId, initial, onClose }: { courseId: string; init
                 />
               </Field>
             )}
-            {!!planner.data?.assessments.filter(a => a.courseId === courseId).length && (
+            {!!assessments.length && (
               <Field label="Rehearses" optional description="Link the assessments this prepares you for.">
                 <Combobox
                   multiple
                   value={config.assessmentIds ?? []}
-                  onValueChange={assessmentIds => set({ assessmentIds })}
+                  onValueChange={link}
                   placeholder="None"
-                  options={planner.data.assessments
-                    .filter(a => a.courseId === courseId)
-                    .map(a => ({ value: a.id, label: a.title }))}
+                  options={assessments.map(a => ({ value: a.id, label: a.title }))}
                 />
               </Field>
             )}
