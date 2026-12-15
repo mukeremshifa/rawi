@@ -49,6 +49,10 @@ const PARALLEL = 3;
 const TRANSFERRING = new Set<Stage>(['waiting', 'preparing', 'uploading', 'saving']);
 const ACTIVE = new Set<Stage>(['preparing', 'uploading', 'saving']);
 export const unsettled = (item: QueueItem) => TRANSFERRING.has(item.stage) || item.stage === 'converting';
+/** A file that never reached storage. It stays listed until Retry or Remove, since nothing else records it. */
+export const notUploaded = (item: QueueItem) => item.stage === 'failed' && !item.versionId;
+/** The files a page lists beside what it has saved: those still moving, and those that never arrived. */
+export const outstanding = (item: QueueItem) => unsettled(item) || notUploaded(item);
 
 // Errors where sending the same request again cannot help.
 const FINAL = new Set([
@@ -283,11 +287,12 @@ export function UploadQueueProvider({ children }: { children: ReactNode }) {
     return () => window.removeEventListener('beforeunload', unload);
   }, [transferring]);
 
-  // Finished files leave a few seconds after everything settles. Failed transfers stay for Retry.
+  // Finished files leave a few seconds after everything settles, as do failed conversions, which the
+  // library shows on the material. Files that never arrived stay for Retry or Remove.
   const settled = items.length > 0 && !items.some(unsettled);
   useEffect(() => {
     if (!settled) return;
-    const timer = setTimeout(() => setItems(list => list.filter(i => i.stage === 'failed' && i.retryable)), 5000);
+    const timer = setTimeout(() => setItems(list => list.filter(notUploaded)), 5000);
     return () => clearTimeout(timer);
   }, [settled]);
 

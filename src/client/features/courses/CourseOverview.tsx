@@ -54,7 +54,7 @@ import { lastStudied, type ProgressData } from '@/features/progress/parts';
 import { STATE_LABEL, studyPlan, topicPath, type PlanTopic, type StudyPlan } from '@/features/study/plan';
 import { CountMeter, HabitWeek, TopicMark } from '@/features/study/parts';
 import { useTopicPractice } from '@/features/study/practise';
-import { QueueRow, unsettled, useUploadQueue } from '@/features/materials/queue';
+import { notUploaded, outstanding, QueueRow, unsettled, useUploadQueue } from '@/features/materials/queue';
 import { ACCEPT, MAX_BATCH, checkFile, dragHasFiles, hashFile, titleFromName } from '@/features/materials/upload';
 import { FirstWeek, JOB_LINE, READING_STAGE } from '@/features/courses/FirstWeek';
 import { useApi, useSave } from '@/lib/data';
@@ -529,6 +529,8 @@ function SyllabusSlot({
   const read = useSave();
   const syllabus = view.syllabus;
   const moving = queue.items.filter(i => i.courseId === view.course.id && i.kind === 'syllabus' && unsettled(i));
+  // A file that never arrived stays here for Retry, beside the syllabus the course already has.
+  const failed = queue.items.filter(i => i.courseId === view.course.id && i.kind === 'syllabus' && notUploaded(i));
   useEffect(() => {
     if (moving.some(i => i.stage === 'converting')) onChanged();
   }, [moving.length]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -554,7 +556,7 @@ function SyllabusSlot({
           : 'Rawi reads it for the topics, weeks and assessments. PDF, Word, PowerPoint, Markdown or text.'
       }
     >
-      {moving.map(item => (
+      {[...moving, ...failed].map(item => (
         <QueueRow key={item.id} item={item} />
       ))}
       {!syllabus && !moving.length && (
@@ -612,7 +614,7 @@ function MaterialsTarget({ courseId }: { courseId: string }) {
   const queue = useUploadQueue();
   const files = useQueueFiles(courseId);
   const moving = queue.items.filter(
-    i => i.courseId === courseId && i.kind !== 'syllabus' && !i.material && unsettled(i),
+    i => i.courseId === courseId && i.kind !== 'syllabus' && !i.material && outstanding(i),
   );
   return (
     <DropTarget
