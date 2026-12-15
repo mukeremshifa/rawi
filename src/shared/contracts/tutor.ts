@@ -20,6 +20,8 @@ export type TutorMessageProvenance = Pick<TutorTurn, 'model' | 'stage' | 'ground
   done?: string[];
   /** The reply taught a topic no reading in the course teaches yet. */
   uncovered?: true;
+  /** The section a where-is-it question asked for, linked under the reply so the student can open it. */
+  read?: Citation & { heading: string };
 };
 /** What an automatic follow-up asks, after a bank question in the session is answered wrongly. */
 export const FOLLOW_UP_TEXT = 'Talk me through that question.';
