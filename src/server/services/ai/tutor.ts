@@ -256,7 +256,7 @@ export const tutorTask: Task<TutorInput, string> = {
       `8. ${DATA_RULE}`,
       `9. ${house(i.replyIn ?? i.language)}`,
       '10. A hint is a nudge. Never state the answer in a hint, and never answer a question you set the student.',
-      '11. When the student is working on a scope, such as a topic, keep to it. When you rely on a passage from another part of the course, say where it comes from in one short clause, as a teacher would, such as "This part comes from Membranes and transport". Never say "scope" or "your current scope" to the student, and never talk about searches or retrieval. Never pretend the answer is in the scope.',
+      '11. When the student is working on a scope, such as a topic, keep to it. When you rely on a passage from another part of the course, say where it comes from in one short clause, as a teacher would, such as "This part comes from Membranes and transport", unless the turn says no section is linked to the topic yet. Never say "scope" or "your current scope" to the student, and never talk about searches or retrieval. Never pretend the answer is in the scope.',
       '12. When the student seems ready to be checked, for example after explaining an idea well in their own words or saying they understand it, call pose_question so a question from their bank appears under your reply, and introduce it in one short sentence. Never state or hint at the answer of a question you pose.',
       '13. Write a formula as LaTeX between single dollar signs, such as $\\bar{x}$. Put a longer formula on its own line between $$ signs.',
       '14. Never ask again a question the student has just answered correctly. Move on to the next idea, a harder case, or why it holds.',
@@ -300,12 +300,13 @@ export const tutorTask: Task<TutorInput, string> = {
         : i.uncovered && i.evidence.verdict !== 'conversational'
           ? // Passages found for a topic no section is linked to may teach it or only mention it in passing. Either
             // way the reply teaches, and Rawi's label says where it comes from, so it never surveys the materials.
-            `No section of this course's readings is linked to ${escapeTags(i.scope?.name ?? i.focusLabel)} yet, so these passages come from other parts of the course. Where they teach what the student asks, teach from them and cite them. Where they only touch on it, teach from general knowledge, as a university course on ${escapeTags(i.courseName)} would, keeping to what is widely agreed and naming any open debate as one, and cite a passage only after a statement it supports. Rawi labels the reply with where it comes from, so never describe what the materials or the syllabus contain, never say they are thin or do not cover it, and never talk about what you were given. Begin straight with the explanation.`
+            `No section of this course's readings is linked to ${escapeTags(i.scope?.name ?? i.focusLabel)} yet, so these passages come from other parts of the course. Where they teach what the student asks, teach from them and cite them. Where they only touch on it, teach from general knowledge, as a university course on ${escapeTags(i.courseName)} would, keeping to what is widely agreed and naming any open debate as one, and cite a passage only after a statement it supports. Rawi labels the reply: the student sees which parts come from their materials, and each citation names its source. So write no sentence about where the explanation comes from: not that it is general knowledge, not which notes or part of the course a passage is from, and not what the materials or the syllabus hold or lack. Never talk about what you were given, even if earlier turns did. Begin straight with the explanation.`
           : i.evidence.verdict === 'absent' && i.notes
             ? "The passages do not cover this message. If it asks about the student's own earlier sessions, answer from the student notes and say that is where it comes from. Otherwise say plainly that the materials do not cover it before offering any general help."
             : EVIDENCE_NOTE[i.evidence.verdict](i.evidence.missing),
       i.locate && i.passages.length ? LOCATE_NOTE : '',
-      i.evidence.outsideScope && i.scope
+      // A topic no section is linked to has only outside passages, and its own note says the label names them.
+      i.evidence.outsideScope && i.scope && !i.uncovered
         ? i.passages.some(p => !p.focus && p.inScope)
           ? `Passages marked scope="outside" are not part of ${escapeTags(i.scope.name)}. When you rely on one, say in one short clause where that part comes from, naming its material, as rule 11 shows. The other passages are part of it.`
           : `None of these passages is part of ${escapeTags(i.scope.name)}. Say in one short clause where the answer comes from, naming the material, as rule 11 shows.`
@@ -1422,7 +1423,14 @@ async function publish(
             .join(' ')
             .slice(0, 3000),
         );
-    const checked = finishTutorText(raw, passages, verdict, crossLanguage);
+    // A where-is-it reply names the section and the material it is in, so a sentence that does is
+    // checked against both as well as the passage's own text.
+    const checked = finishTutorText(
+      raw,
+      turn?.locate ? passages.map(p => ({ id: p.id, text: `${p.materialTitle}\n${p.heading}\n${p.text}` })) : passages,
+      verdict,
+      crossLanguage,
+    );
     // A topic no reading teaches is explained from general knowledge on purpose, and labelled so.
     if (turn?.uncovered && checked.grounding === 'insufficient') checked.grounding = 'general';
     if (!checked.text) throw new ApiError(502, 'ai_invalid', 'No readable tutor reply was returned.');
