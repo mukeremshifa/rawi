@@ -11,7 +11,7 @@ import {
   type SyllabusReading,
 } from './provider';
 
-export const OUTLINE_PROMPT_VERSION = 'outline-v5';
+export const OUTLINE_PROMPT_VERSION = 'outline-v6';
 const HOUSE = (input: { language: string }) =>
   `${house(input.language)} Copy titles exactly as the document writes them.`;
 const DATA = DATA_RULE;
@@ -26,7 +26,9 @@ const readingSchema = z.object({
         .describe('Key of the current topic about the same subject, or null for a new topic'),
       title: z.string(),
       module: z.string().describe('Week or unit label such as "Week 3", or an empty string'),
-      summary: z.string().describe('One or two sentences written from the cited text'),
+      summary: z
+        .string()
+        .describe('What the cited text says about this topic beyond its title, in one or two sentences, or ""'),
       blocks: z.array(z.string()).describe('Keys of the blocks this topic comes from'),
     }),
   ),
@@ -71,9 +73,10 @@ const assignSchema = z.object({
 export function syllabusPrompt(input: SyllabusInput) {
   const system = [
     `You read a university syllabus for the course "${input.courseName}" and return its outline and its assessments.`,
-    `The outline has ${OUTLINE_MIN} to ${OUTLINE_MAX} topics in teaching order. Fold finer items into a topic's summary rather than making them topics. Give each topic its week or unit label when the syllabus has one.`,
+    `The outline is the subjects the course teaches, in teaching order, at most ${OUTLINE_MAX} topics. When the syllabus lists weeks, lectures or units, the topics are the subjects they list, each with its week or unit label, and nothing else. Otherwise use ${OUTLINE_MIN} to ${OUTLINE_MAX} topics. Fold finer items into a topic's summary rather than making them topics.`,
+    'The assessment, grading, readings, policies and other arrangements of the course are never topics.',
     'Each topic and each assessment cites the keys of the blocks it comes from. Use only keys that appear in the document. Leave out anything you cannot tie to a block.',
-    'A summary is one or two sentences written only from the cited text.',
+    "A summary is one or two sentences written only from what the cited text says about that topic, such as the readings, questions or subtopics listed under it. Lines about the whole course, such as the reading list, the assessment or where materials are posted, go in no topic's summary. When the syllabus gives a topic only its title, leave its summary empty rather than restating the title.",
     'When a current outline is supplied, reuse a current topic\'s key in "existing" whenever your topic is about the same subject, even if you word the title differently.',
     'Assessments: title, type, the date only when stated, the weight only when stated, and the topics each covers when the syllabus says.',
     'List each assessment on its own. "Two essays (30% each)" is Essay 1 at 30% and Essay 2 at 30%.',

@@ -18,12 +18,13 @@ import { run, type Task } from '../../ai/engine';
 import { fundingFor } from '../../ai/funding';
 import { outlineTasks } from './tasks';
 import { ingestPending, runIngest } from '../knowledge/ingest';
-import { assignTopicsRules, expandCounted, rulesProvider } from './rules';
+import { assignTopicsRules, courseMatter, expandCounted, rulesProvider } from './rules';
 import {
   citedOnly,
   housePunctuation,
   normalTitle,
   overloadedTopic,
+  ownSummaries,
   respread,
   SUBSTANTIAL_WORDS,
   withoutTopic,
@@ -366,22 +367,24 @@ async function prepare(db: SocketDb, job: Job): Promise<Prepared | null> {
       apply: async (tx, raw) => {
         const reading = raw as Awaited<ReturnType<OutlineProvider['readSyllabus']>>['value'];
         const known = new Set(blocks.keys());
+        // A reading can still turn the syllabus's own arrangements, such as its reading list, into topics.
         const kept = citedOnly(
-          reading.topics.map((t, index) => ({ ...t, index })),
+          reading.topics.map((t, index) => ({ ...t, index })).filter(t => !courseMatter(t.title)),
           t => t.blocks,
           known,
         );
+        const summaries = ownSummaries(kept.map(t => housePunctuation(t.summary)));
         let ids: string[] = [],
           added = 0;
         if (kept.length) {
           const applied = await applyTopics(
             tx,
             scope,
-            kept.map(t => ({
+            kept.map((t, i) => ({
               existingId: t.existing ? (current.get(t.existing)?.id ?? null) : null,
               title: t.title.trim(),
               module: t.module.trim(),
-              summary: housePunctuation(t.summary),
+              summary: summaries[i]!,
               source: cite(t.blocks),
             })),
             'syllabus',

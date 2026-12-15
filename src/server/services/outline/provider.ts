@@ -174,6 +174,19 @@ export function housePunctuation(text: string) {
     .trim();
 }
 
+/**
+ * Topic summaries without the sentences several of them share. A line about the whole course,
+ * such as where the readings are posted, is about no one topic.
+ */
+export function ownSummaries(summaries: string[]) {
+  const sentences = summaries.map(s => s.split(/(?<=[.!?])\s+/).filter(Boolean));
+  const count = new Map<string, number>();
+  for (const list of sentences)
+    for (const key of new Set(list.map(normalTitle))) count.set(key, (count.get(key) ?? 0) + 1);
+  const shared = Math.max(2, Math.min(3, summaries.length));
+  return sentences.map(list => list.filter(s => (count.get(normalTitle(s)) ?? 0) < shared).join(' '));
+}
+
 export const normalTitle = (title: string) =>
   title
     .toLowerCase()

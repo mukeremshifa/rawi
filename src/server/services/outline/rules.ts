@@ -23,6 +23,13 @@ const SCHEDULE_LINE =
   /^\s*(?:[-*+]\s+|\d{1,2}[.)]\s+)?(?:\*\*)?(week|session|class|lecture|seminar|unit|module|part|topic|lesson)\s*([0-9]{1,2}|[ivxlc]{1,5})\b\s*(?:\*\*)?\s*[:.–—-]?\s*(?:\*\*)?\s*(.{3,160})$/i;
 const NOISE =
   /^(syllabus|course (outline|schedule|description|information)|contents|overview|introduction|reading list|readings?|assessments?|assessment schedule|grading|grades|marking|office hours|prerequisites?|textbooks?|required reading|policies|policy|schedule|instructor|contact|email|aims?|objectives?|learning outcomes?|references|bibliography|attendance|academic integrity)\b/i;
+/**
+ * A title for a part of the syllabus about the course rather than a subject it teaches, such as
+ * "Required reading" or "Course assessment structure". It is matched whole, so "Reading Plato" stays.
+ */
+const COURSE_MATTER =
+  /^(?:the\s+)?(?:course\s+)?(?:required\s+|recommended\s+|further\s+|core\s+)?(?:assessments?|grading|grades|marking|readings?|reading\s+list|textbooks?|bibliography|references|office\s+hours|prerequisites?|polic(?:y|ies)|attendance|academic\s+integrity|contact|instructors?|schedule|outline|overview|information|requirements)(?:\s+(?:structure|schedule|list|overview|polic(?:y|ies)|details|breakdown|criteria|information|and\s+grading))?$/i;
+export const courseMatter = (title: string) => COURSE_MATTER.test(clean(title));
 const ASSESSMENT =
   /\b(final exam(ination)?s?|exam(ination)?s?|mid-?terms?|quiz(zes)?|essays?|assignments?|presentations?|tests?|papers?|projects?|reports?|portfolios?|problem sets?|coursework|dissertations?)\b/i;
 const PERCENT = /(\d{1,3}(?:\.\d+)?)\s*%/;
@@ -256,7 +263,7 @@ export function readSyllabusRules(input: SyllabusInput): SyllabusReading {
     topics: Topic[] = [];
   for (const topic of strongest) {
     const key = normalTitle(topic.title);
-    if (!key || seen.has(key)) continue;
+    if (!key || seen.has(key) || courseMatter(topic.title)) continue;
     seen.add(key);
     topics.push(topic);
     if (topics.length >= OUTLINE_MAX) break;
