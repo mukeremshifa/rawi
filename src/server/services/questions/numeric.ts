@@ -135,6 +135,14 @@ const pick = (p: NumericTemplate['params'][number], random: () => number) => {
 };
 const show = (n: number) => n.toLocaleString('en-GB', { maximumFractionDigits: 4 });
 
+/**
+ * A parameter after an operator and before a lone capital letter is that variable's coefficient,
+ * as in "20 + {d}P", so a value of 1 reads "20 + P" rather than "20 + 1P".
+ */
+const COEFFICIENT = /(?<=[-+=×*(]\s*)\{(\w+)\}(?=[A-Z](?![A-Za-z]))/g;
+const coefficients = (text: string, values: Record<string, number>) =>
+  text.replace(COEFFICIENT, (m, name: string) => (values[name] === 1 ? '' : m));
+
 /** A parameter as {name}, or a worked value as {=expression}, such as {=price * quantity}. */
 const SLOT = /\{(=)?\s*([^{}]+?)\s*\}/g;
 /**
@@ -142,11 +150,13 @@ const SLOT = /\{(=)?\s*([^{}]+?)\s*\}/g;
  * rounded to the answer's decimal places, or two more for a step on the way to it.
  */
 function fill(text: string, values: Record<string, number>, decimals: number) {
-  return text.replace(SLOT, (_m, worked: string | undefined, body: string) => {
+  return coefficients(text, values).replace(SLOT, (_m, worked: string | undefined, body: string) => {
     if (!worked) return body in values ? show(values[body]!) : `{${body}}`;
     return show(round(evaluate(body, values), Math.min(6, decimals + 2)));
   });
 }
+const PLACES = ['the nearest whole number', 'one decimal place', 'two decimal places', 'three decimal places'];
+const places = (decimals: number) => PLACES[decimals] ?? `${decimals} decimal places`;
 /** Whether a text gives the answer as it is marked, not a value that only rounds to it. */
 const states = (text: string, answer: number) =>
   (text.match(/-?\d[\d,]*(?:\.\d+)?/g) ?? []).some(m => Math.abs(Number(m.replace(/,/g, '')) - answer) <= 1e-9);
@@ -205,30 +215,43 @@ export function asksForTwo(stem: string) {
 
 /**
  * A fresh variant: values for the parameters, the question and its explanation with them filled
- * in, and the answer. The explanation ends with the answer when it does not already give it.
+ * in, and the answer. Values whose answer comes out exact at the template's decimal places are
+ * preferred. When the answer has to be rounded, the question says to what, and so does the
+ * explanation, which ends with the answer when it does not already give it.
  */
 export function variant(t: NumericTemplate, random: () => number = Math.random) {
+  let rounded: { values: Record<string, number>; answer: number; explanation: string } | undefined;
   for (let attempt = 0; attempt < 12; attempt++) {
     const values = Object.fromEntries(t.params.map(p => [p.name, pick(p, random)]));
     let explanation: string;
-    let answer: number;
+    let exact: number;
     try {
-      answer = round(evaluate(t.expression, values), t.decimals);
+      exact = evaluate(t.expression, values);
       explanation = capital(fill(t.explanation, values, t.decimals).trim());
     } catch {
       continue;
     }
-    if (!Number.isFinite(answer)) continue;
-    const stem = t.stem.replace(/\{(\w+)\}/g, (_m, name: string) =>
-      name in values ? values[name]!.toLocaleString('en-GB') : `{${name}}`,
-    );
-    // Half of the last decimal place, so a correctly rounded answer always counts.
-    const tolerance = Math.max(0.5 * 10 ** -t.decimals, Math.abs(answer) * 1e-9);
-    const given = `${answer.toLocaleString('en-GB')}${t.unit ? ` ${t.unit}` : ''}`;
-    if (explanation && !/[.!?]$/.test(explanation)) explanation += '.';
-    const last = explanation.split(/(?<=[.!?])\s+/).at(-1) ?? '';
-    if (!states(last, answer)) explanation = `${explanation} The answer is ${given}.`.trim();
-    return { stem, values, answer, tolerance, explanation };
+    if (!Number.isFinite(exact)) continue;
+    const answer = round(exact, t.decimals);
+    if (Math.abs(exact - answer) <= 1e-9) return finish(t, values, answer, explanation, false);
+    rounded ??= { values, answer, explanation };
   }
-  return null;
+  return rounded ? finish(t, rounded.values, rounded.answer, rounded.explanation, true) : null;
+}
+
+function finish(t: NumericTemplate, values: Record<string, number>, answer: number, worked: string, rounded: boolean) {
+  let stem = coefficients(t.stem, values).replace(/\{(\w+)\}/g, (_m, name: string) =>
+    name in values ? values[name]!.toLocaleString('en-GB') : `{${name}}`,
+  );
+  if (rounded && !/decimal place|nearest|round/i.test(stem)) stem += ` Give your answer to ${places(t.decimals)}.`;
+  // Half of the last decimal place, so a correctly rounded answer always counts.
+  const tolerance = Math.max(0.5 * 10 ** -t.decimals, Math.abs(answer) * 1e-9);
+  const given = `${answer.toLocaleString('en-GB')}${t.unit ? ` ${t.unit}` : ''}`;
+  let explanation = worked && !/[.!?]$/.test(worked) ? `${worked}.` : worked;
+  const last = explanation.split(/(?<=[.!?])\s+/).at(-1) ?? '';
+  if (!states(last, answer)) {
+    const close = rounded ? `To ${places(t.decimals)}, the answer is ${given}.` : `The answer is ${given}.`;
+    explanation = `${explanation} ${close}`.trim();
+  }
+  return { stem, values, answer, tolerance, explanation };
 }
