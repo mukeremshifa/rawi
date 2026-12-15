@@ -74,7 +74,7 @@ function tableRows(text: string) {
     );
 }
 
-export function parseDate(text: string, year = new Date().getUTCFullYear()): string | null {
+export function parseDate(text: string, today = new Date().toISOString().slice(0, 10)): string | null {
   const iso = /\b(\d{4})-(\d{2})-(\d{2})\b/.exec(text);
   const pad = (n: number) => String(n).padStart(2, '0');
   const valid = (y: number, m: number, d: number) => {
@@ -83,12 +83,34 @@ export function parseDate(text: string, year = new Date().getUTCFullYear()): str
   };
   if (iso) return valid(Number(iso[1]), Number(iso[2]), Number(iso[3]));
   const month = (name: string) => MONTHS.findIndex(m => m.startsWith(name.toLowerCase().slice(0, 3))) + 1;
+  const dated = (y: string | undefined, m: number, d: number) => {
+    if (y) return valid(Number(y), m, d);
+    const guess = valid(Number(today.slice(0, 4)), m, d);
+    return guess && nearestYear(guess, today);
+  };
   const dayFirst = new RegExp(`\\b(\\d{1,2})(?:st|nd|rd|th)?\\s+${MONTH}\\.?(?:,?\\s+(\\d{4}))?`, 'i').exec(text);
-  if (dayFirst) return valid(Number(dayFirst[3] ?? year), month(dayFirst[2]!), Number(dayFirst[1]));
+  if (dayFirst) return dated(dayFirst[3], month(dayFirst[2]!), Number(dayFirst[1]));
   const monthFirst = new RegExp(`\\b${MONTH}\\.?\\s+(\\d{1,2})(?:st|nd|rd|th)?(?:,?\\s+(\\d{4}))?\\b`, 'i').exec(text);
-  if (monthFirst) return valid(Number(monthFirst[3] ?? year), month(monthFirst[1]!), Number(monthFirst[2]));
+  if (monthFirst) return dated(monthFirst[3], month(monthFirst[1]!), Number(monthFirst[2]));
   return null;
 }
+
+/**
+ * A date whose year the syllabus never wrote, moved to the year that puts it nearest today. Read
+ * in December, "20 January" is next month, and "10 October" is the one just past.
+ */
+export function nearestYear(date: string, today: string) {
+  const day = (iso: string) => Date.parse(`${iso}T12:00:00Z`);
+  const [, m, d] = date.split('-');
+  const year = Number(today.slice(0, 4));
+  const options = [year - 1, year, year + 1]
+    .map(y => `${y}-${m}-${d}`)
+    .filter(iso => !Number.isNaN(day(iso)) && new Date(day(iso)).toISOString().slice(0, 10) === iso);
+  return options.sort((a, b) => Math.abs(day(a) - day(today)) - Math.abs(day(b) - day(today)))[0] ?? date;
+}
+
+/** Whether a stretch of syllabus text writes a year, so a date read from it can keep the year it gives. */
+export const writesYear = (text: string) => /\b(19|20)\d{2}\b/.test(text);
 
 function assessmentType(text: string): AssessmentType {
   if (/final/i.test(text)) return 'final';

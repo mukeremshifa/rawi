@@ -18,7 +18,7 @@ import { run, type Task } from '../../ai/engine';
 import { fundingFor } from '../../ai/funding';
 import { outlineTasks } from './tasks';
 import { ingestPending, runIngest } from '../knowledge/ingest';
-import { assignTopicsRules, courseMatter, expandCounted, rulesProvider } from './rules';
+import { assignTopicsRules, courseMatter, expandCounted, nearestYear, rulesProvider, writesYear } from './rules';
 import {
   citedOnly,
   housePunctuation,
@@ -394,13 +394,21 @@ async function prepare(db: SocketDb, job: Job): Promise<Prepared | null> {
           await reassignAll(tx, scope);
         }
         const position = new Map(kept.map((t, i) => [t.index, ids[i]!]));
+        const textOf = (k: string) => input.blocks.find(b => b.key === k)?.text ?? '';
+        const today = new Date().toISOString().slice(0, 10);
         const assessments = expandCounted(
           citedOnly(reading.assessments, a => a.blocks, known),
-          k => input.blocks.find(b => b.key === k)?.text ?? '',
+          textOf,
         ).map(a => ({
           title: a.title.trim(),
           type: a.type,
-          date: a.date && /^\d{4}-\d{2}-\d{2}$/.test(a.date) && !Number.isNaN(Date.parse(a.date)) ? a.date : null,
+          // The model supplies a year even where the syllabus wrote none, so code picks it instead.
+          date:
+            a.date && /^\d{4}-\d{2}-\d{2}$/.test(a.date) && !Number.isNaN(Date.parse(a.date))
+              ? writesYear(a.blocks.map(textOf).join(' '))
+                ? a.date
+                : nearestYear(a.date, today)
+              : null,
           weight: a.weight !== null && a.weight >= 0 && a.weight <= 100 ? a.weight : null,
           topicIds: [...new Set(a.topics.flatMap(i => position.get(i) ?? []))],
           rubric: (a.rubric ?? [])
