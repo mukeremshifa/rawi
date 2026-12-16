@@ -32,6 +32,8 @@ const MESSAGES = {
     'The conversion service did not accept the configured key. The original is stored, and you can try again once the key is fixed.',
   unreadable: 'The conversion service could not read this file. The original is stored and can still be downloaded.',
   unavailable: 'The conversion service did not respond. The original is stored, and you can try again later.',
+  // The provider's account is out of credit or unpaid. Nothing the student does fixes it.
+  unpaid: "Reading documents is paused on Rawi's side. The original is stored, and you can try again later.",
   failed: 'The conversion service could not convert this file. The original is stored, and you can try again.',
   timedOut: 'Conversion took too long and was stopped. The original is stored, and you can try again.',
   expired: 'The conversion result expired before it was saved. Try again to convert the original.',
@@ -235,6 +237,16 @@ async function submit(db: SocketDb, env: BackendBindings, row: Version, token: s
   if (response.status === 429)
     return release(db, row.id, token, { attempts: row.attempts - 1, nextPollAt: new Date(Date.now() + 60000) });
   if (response.status === 401 || response.status === 403) return fail(db, row.id, token, MESSAGES.rejectedKey);
+  if (response.status === 402) {
+    console.error(
+      JSON.stringify({
+        operation: 'conversion-unpaid',
+        versionId: row.id,
+        code: (body as { code?: string } | null)?.code ?? null,
+      }),
+    );
+    return fail(db, row.id, token, MESSAGES.unpaid);
+  }
   if (response.status === 400 || response.status === 413 || response.status === 422)
     return fail(db, row.id, token, MESSAGES.unreadable);
   if (!response.ok || !body?.success || !body.request_id || !/^[\w-]{1,200}$/.test(body.request_id))
