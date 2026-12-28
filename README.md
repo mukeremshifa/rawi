@@ -49,23 +49,49 @@ later migrations follow. Applied migrations remain unchanged.
 ## Deploying
 
 `wrangler.jsonc` defines `staging` and `production`. Each has its own R2 bucket,
-queue, rate limits and email binding, and runs with Smart Placement. Before the
-first deploy of an environment:
+queue, rate limits and email binding, and runs with Smart Placement.
 
-- Create its Neon database, run `npm run db:migrate` against it, and create a
-  Hyperdrive config for it. Add the Hyperdrive binding to that environment.
-- Create its R2 bucket (with a CORS rule for the app's origin) and its queue.
+Production is served at `https://rawi.mukeremshifa.com`, a temporary domain set
+under `routes` in `wrangler.jsonc`. The deploy creates its DNS record and
+certificate. Before the first deploy of an environment:
+
+- Sign in with `npx wrangler login` to the Cloudflare account that holds the
+  domain, and check it with `npx wrangler whoami`. Everything below goes in that
+  account. Use Workers Paid: on the free plan, sign-in codes reach only addresses
+  verified in the account, and a request gets 10 ms of CPU.
+- Create its Neon database. Run `npm run db:migrate` with that database's
+  `DATABASE_URL` set in the shell, which wins over the one in `.dev.vars`.
+- Create its Hyperdrive config from the direct connection string, the one without
+  `-pooler`, and add the binding to that environment:
+  `npx wrangler hyperdrive create rawi-<name> --connection-string "<url>" --caching-disabled`.
+  Caching must stay off. It is on by default, keeps reads for 60 seconds and is
+  not cleared by a write, so a student could see old data after saving.
+- Create its queue with `npx wrangler queues create rawi-jobs-<name>`, and its
+  bucket with `npx wrangler r2 bucket create rawi-materials-<name>`. Copy
+  `src/server/r2-cors.json`, put the app's origin in it, and apply the copy with
+  `npx wrangler r2 bucket cors set rawi-materials-<name> --file <copy>`.
+- Put the marker file in the bucket. Uploads are refused without it, since it
+  proves that the binding and the `R2_*` values name the same bucket. It is one
+  line of text, `<R2_ACCOUNT_ID>/<R2_BUCKET_NAME>/<R2_ENVIRONMENT>`, uploaded with
+  `npx wrangler r2 object put rawi-materials-<name>/_rawi/environment --file <file> --remote`.
 - Onboard the sending domain to Cloudflare Email Sending and set `EMAIL_FROM`
   as a var on that environment.
 - Create a Google OAuth client with the callback `<origin>/api/auth/callback/google`.
 - Set the secrets with `npx wrangler secret put NAME --env <name>`:
   `DATABASE_URL`, `BETTER_AUTH_SECRET` (new, never the development one),
-  `BETTER_AUTH_URL`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, the `R2_*` values,
-  `DATALAB_API_KEY` and `OPENROUTER_API_KEY` (a key with a credit limit).
+  `BETTER_AUTH_URL` (the app's origin, with no slash at the end),
+  `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, the `R2_*` values with
+  `R2_ENVIRONMENT` set to the environment's name, `DATALAB_API_KEY` (from an
+  account with credit, or PDF, Word and PowerPoint files cannot be read) and
+  `OPENROUTER_API_KEY` (a key with a credit limit).
 - Fill in the contact address in `src/client/features/public/Legal.tsx`, have
   the terms and privacy notice reviewed, and set `reviewed` to true.
 
 Then `npm run build` and `npx wrangler deploy --env <name>`.
+
+To move production to another domain, change `routes`, `BETTER_AUTH_URL`, the
+Google callback and the origin in the bucket's CORS rule, and `EMAIL_FROM` if the
+sending domain changes too. Accounts and data stay, and everyone signs in again.
 
 Requests are limited per minute and per Cloudflare location: sign-in by
 address, codes by email, the API and paid work (AI, conversion, embedding) by
