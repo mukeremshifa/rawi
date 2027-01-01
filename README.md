@@ -57,8 +57,15 @@ certificate. Before the first deploy of an environment:
 
 - Sign in with `npx wrangler login` to the Cloudflare account that holds the
   domain, and check it with `npx wrangler whoami`. Everything below goes in that
-  account. Use Workers Paid: on the free plan, sign-in codes reach only addresses
-  verified in the account, and a request gets 10 ms of CPU.
+  account.
+- If the development bucket is in another account, `npm run dev` stops starting,
+  because its R2 binding is remote. Give development its own login:
+  `npx wrangler auth create rawi-dev`, then `npx wrangler auth activate rawi-dev`
+  in this folder. The commands below then need `--profile default`.
+- Use Workers Paid. The free plan allows 10 ms of CPU for each request or queue
+  message. Measured locally, a page takes 13 to 20 ms and reading a 3 kB document
+  about 100 ms. The free plan also sends sign-in codes only to addresses verified
+  in the account.
 - Create its Neon database. Run `npm run db:migrate` with that database's
   `DATABASE_URL` set in the shell, which wins over the one in `.dev.vars`.
 - Create its Hyperdrive config from the direct connection string, the one without
@@ -353,13 +360,24 @@ Every model call goes through OpenRouter (`adapters/openrouter.ts`). A route in
 `catalog.ts` names an OpenRouter model and the providers it may run on, and
 every request asks for endpoints that keep no prompts. What a student writes
 goes further: only to routes marked `student`, whose providers keep nothing at
-all, which today means Claude on Amazon Bedrock. Google models on Vertex are
+all, which today means Claude on Amazon Bedrock and the free route below. Google models on Vertex are
 left out, since Google may keep prompts its safety filters flag. Claude Haiku
 5.5 serves the tutor, digests and the solving check, GPT-6 Luna writes
 questions so a different model family checks them, Claude Sonnet 5.5 is the
-last resort, and Titan Text Embeddings v2 (1024 dimensions) embeds both
+last paid resort, and Titan Text Embeddings v2 (1024 dimensions) embeds both
 material and student questions. In OpenRouter's privacy settings, enforce zero
 data retention and exclude safety retention.
+
+When every paid route refuses, as when the account has no credit, text work
+falls back to GLM 5.3 on Decart, a free model whose endpoint keeps nothing.
+OpenRouter's own free router (`openrouter/free`) is not used, since most
+free endpoints may keep prompts. The fallback has limits. Free requests are capped
+for the whole account, at 20 a minute and 50 a day, or 1,000 a day once the account
+has bought 10 credits in all. A negative balance blocks free models too. There is no
+free route for images or embeddings, so figures stay undescribed and search uses
+text alone, and one model then both writes and checks questions. Its provider is
+often busy, so a busy answer is asked again up to four times, five seconds apart,
+and a reply can take half a minute to start.
 
 Funding sources are rows in `funding_sources`. The `platform` row uses
 `OPENROUTER_API_KEY` and allows $0.50 a day and $5 a month per workspace. A

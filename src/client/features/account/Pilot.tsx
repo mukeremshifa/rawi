@@ -42,12 +42,12 @@ export function DataNote() {
           copy either.
         </li>
         <li>
-          Anything you write, such as tutor questions and answers, goes only to AI models on Amazon Bedrock in the
-          United States.
+          Anything you write, such as tutor questions and answers, goes only to AI models on Amazon Bedrock, and when
+          those are unavailable on Decart, both in the United States.
         </li>
         <li>
           Your course materials are converted by Datalab, and read by AI models on Amazon Bedrock and Microsoft Azure,
-          and when those are unavailable on Fireworks or DeepInfra.
+          and when those are unavailable on Fireworks, DeepInfra or Decart.
         </li>
         <li>Nothing is sold, shown to advertisers, or shared with your instructors or classmates.</li>
       </ul>
