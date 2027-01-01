@@ -40,6 +40,8 @@ export interface Route {
   temperature: boolean;
   /** How much the model may think before answering. Off unless a task gains from it. */
   reasoning?: 'none' | 'low';
+  /** How many times to ask again when the provider says it is busy, before giving way to the next route. */
+  retries?: number;
   kind: 'text' | 'embed';
   /** Embedding size, for embedding routes. Must match the vector column. */
   dimensions?: number;
@@ -106,6 +108,18 @@ export const ROUTES: Route[] = [
     { input: 0.15, cacheWrite: 0, cacheRead: 0.03, output: 0.6 },
     { cache: 'implicit', reasoning: 'none' },
   ),
+  // Free, for when every paid route refuses, as when the OpenRouter account has no credit. It is the one
+  // free chat model whose endpoint keeps nothing, flagged prompts included, so it may read student
+  // writing. OpenRouter's own free router picks among endpoints that keep prompts, so it is not used.
+  // The model always reasons. Free requests are capped per day for the whole account, and the provider
+  // is often busy for a few seconds, so a busy answer is asked again.
+  openrouter(
+    'glm-5.3-free',
+    'z-ai/glm-5.3:free',
+    ['decart'],
+    { input: 0, cacheWrite: 0, cacheRead: 0, output: 0 },
+    { student: true, reasoning: 'low', retries: 4 },
+  ),
   // Multilingual embeddings on Bedrock, so a student's own question can be embedded too.
   openrouter(
     'titan-embed-v2',
@@ -119,13 +133,14 @@ export const ROUTES: Route[] = [
 /**
  * Routes for each skill, most preferred first. A failed check moves to the next one. GPT-6 Luna
  * writes questions and Claude Haiku solves them, so the check is by a different model family.
- * Claude Sonnet is the last resort where one call decides a lot.
+ * Claude Sonnet is the last paid resort where one call decides a lot. The free route comes after
+ * every paid one. While it serves both, one model writes questions and checks them.
  */
 export const PREFERENCE: Record<Skill, string[]> = {
-  chat: ['claude-haiku-5.5', 'claude-sonnet-5.5'],
-  extract: ['claude-haiku-5.5', 'gpt-6-luna', 'deepseek-v4.1-flash', 'claude-sonnet-5.5'],
-  write: ['gpt-6-luna', 'claude-haiku-5.5', 'deepseek-v4.1-flash'],
-  check: ['claude-haiku-5.5', 'gpt-6-luna', 'claude-sonnet-5.5'],
+  chat: ['claude-haiku-5.5', 'claude-sonnet-5.5', 'glm-5.3-free'],
+  extract: ['claude-haiku-5.5', 'gpt-6-luna', 'deepseek-v4.1-flash', 'claude-sonnet-5.5', 'glm-5.3-free'],
+  write: ['gpt-6-luna', 'claude-haiku-5.5', 'deepseek-v4.1-flash', 'glm-5.3-free'],
+  check: ['claude-haiku-5.5', 'gpt-6-luna', 'claude-sonnet-5.5', 'glm-5.3-free'],
   vision: ['claude-haiku-5.5', 'gpt-6-luna'],
   embed: ['titan-embed-v2'],
 };

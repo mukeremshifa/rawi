@@ -202,8 +202,24 @@ const stopOf = (reason: string | null | undefined): ModelResult['stop'] =>
         ? 'refusal'
         : 'other';
 
+/** The longest wait before asking a busy provider again. The free route's provider asks for five seconds. */
+const BUSY_WAIT_MS = 5000;
+/** Waits, or stops waiting as soon as the call is abandoned. */
+const pause = (ms: number, signal?: AbortSignal) =>
+  new Promise<void>(resolve => {
+    if (signal?.aborted) return resolve();
+    const done = () => {
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', done);
+      resolve();
+    };
+    const timer = setTimeout(done, ms);
+    signal?.addEventListener('abort', done, { once: true });
+  });
+
 export function openRouterAdapter(apiKey: string): Adapter {
-  async function send(path: string, payload: unknown, signal?: AbortSignal) {
+  /** `retries` asks again after a 429, which refuses before any work, so nothing is ever generated twice. */
+  async function send(path: string, payload: unknown, signal?: AbortSignal, retries = 0): Promise<Response> {
     let response: Response;
     try {
       response = await fetch(`${BASE}${path}`, {
@@ -214,6 +230,12 @@ export function openRouterAdapter(apiKey: string): Adapter {
       });
     } catch (error) {
       throw new ProviderError(`openrouter_unreachable: ${String(error).slice(0, 120)}`, false);
+    }
+    if (response.status === 429 && retries > 0 && !signal?.aborted) {
+      await response.body?.cancel();
+      const asked = Number(response.headers.get('retry-after')) * 1000;
+      await pause(asked > 0 ? Math.min(asked, BUSY_WAIT_MS) : BUSY_WAIT_MS, signal);
+      return send(path, payload, signal, retries - 1);
     }
     if (!response.ok) {
       const detail = await response.text().catch(() => '');
@@ -227,7 +249,9 @@ export function openRouterAdapter(apiKey: string): Adapter {
   return {
     async generate(route, req, signal) {
       const started = Date.now();
-      const j = (await (await send('/chat/completions', body(route, req, false), signal)).json()) as Chunk;
+      const j = (await (
+        await send('/chat/completions', body(route, req, false), signal, route.retries)
+      ).json()) as Chunk;
       if (j.error) throw new ProviderError(`openrouter_error: ${String(j.error.message).slice(0, 200)}`, false);
       const message = j.choices?.[0]?.message;
       const tools = !!req.tools?.length;
@@ -256,7 +280,7 @@ export function openRouterAdapter(apiKey: string): Adapter {
     },
     async *stream(route, req, signal) {
       const started = Date.now();
-      const response = await send('/chat/completions', body(route, req, true), signal);
+      const response = await send('/chat/completions', body(route, req, true), signal, route.retries);
       const reader = response.body!.pipeThrough(new TextDecoderStream()).getReader();
       let buffer = '',
         text = '',
